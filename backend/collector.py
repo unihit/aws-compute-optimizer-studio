@@ -17,8 +17,9 @@ Supports:
 """
 
 from __future__ import annotations
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import json
+import os
 import urllib.request
 from typing import Dict, Any, List, Optional
 try:
@@ -458,7 +459,7 @@ def merge_raw_snapshots(base_raw: Dict[str, Any], new_raw: Dict[str, Any]) -> Di
 
 def normalize_dataset(
     raw: Dict[str, Any],
-    allow_ec2_graviton: bool = True,
+    allow_ec2_graviton: bool = False,
     exclude_optimized: bool = False,
 ) -> Dict[str, Any]:
     """
@@ -591,7 +592,12 @@ def normalize_dataset(
         cur_type = cur.get("volumeType", "gp2")
         cur_size = int(cur.get("volumeSize", 0) or 0)
         cur_iops = int(cur.get("volumeBaselineIOPS", 0) or 0)
-        cur_str = f"{cur_type} ({cur_size}GB, {cur_iops} IOPS)"
+        cur_tp = int(cur.get("volumeBaselineThroughput", 0) or 0)
+        cur_str = (
+            f"{cur_type} ({cur_size}GB, {cur_iops} IOPS, {cur_tp} MB/s)"
+            if cur_tp > 0
+            else f"{cur_type} ({cur_size}GB, {cur_iops} IOPS)"
+        )
 
         options = rec.get("volumeRecommendationOptions", [])
         best_opt = options[0] if options else {}
@@ -599,8 +605,13 @@ def normalize_dataset(
         rec_type = opt_cfg.get("volumeType", "-")
         rec_size = int(opt_cfg.get("volumeSize", 0) or 0)
         rec_iops = int(opt_cfg.get("volumeBaselineIOPS", 0) or 0)
+        rec_tp = int(opt_cfg.get("volumeBaselineThroughput", 0) or 0)
         rec_str = (
-            f"{rec_type} ({rec_size}GB, {rec_iops} IOPS)"
+            (
+                f"{rec_type} ({rec_size}GB, {rec_iops} IOPS, {rec_tp} MB/s)"
+                if rec_tp > 0
+                else f"{rec_type} ({rec_size}GB, {rec_iops} IOPS)"
+            )
             if opt_cfg
             else cur_str
         )
@@ -1310,6 +1321,23 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
     unattached_eip = 0
     total_alb = 0
     idle_alb = 0
+    total_nat_gw = 0
+    idle_nat_gw = 0
+    stg_items: List[Dict[str, Any]] = []
+    aged_ebs_cnt = 0
+    aged_ebs_gb = 0
+    never_log_cnt = 0
+    never_log_gb = 0.0
+    s3_no_lc_cnt = 0
+    ce_summary: Dict[str, Any] = {"lastMonthTotalUsd": 0.0, "billingPeriod": "최근 30일 청구 기준"}
+    now_utc = datetime.now(timezone.utc)
+    rp = REGIONAL_PRICING_TABLE.get(region, REGIONAL_PRICING_TABLE["ap-northeast-2"])
+    reg_label = rp.get("regionLabel", region)
+    nat_hr = rp.get("natHourlyUsd", 0.059)
+    nat_gb = rp.get("natPerGbUsd", 0.059)
+    nat_mo_usd = round(nat_hr * 730, 2)
+    ebs_snap_rate = rp.get("ebsSnapPerGbUsd", 0.05)
+    cw_log_rate = rp.get("cwLogsPerGbUsd", 0.03)
 
     # 1. EKS Extended Support & Version Upgrade check (100% Dynamic via eks:DescribeClusterVersions / DescribeAddonVersions)
     try:
@@ -1530,6 +1558,178 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
     except Exception:
         pass
 
+    # 5. NAT Gateway Audit
+    try:
+        ec2_nat = session.client("ec2", region_name=region, config=cfg)
+        cw = session.client("cloudwatch", region_name=region, config=cfg)
+        nat_gws = [n for n in ec2_nat.describe_nat_gateways().get("NatGateways", []) if n.get("State") == "available"]
+        total_nat_gw = len(nat_gws)
+        vpcs_with_s3_ep = set()
+        for ep in ec2_nat.describe_vpc_endpoints().get("VpcEndpoints", []):
+            if "s3" in str(ep.get("ServiceName", "")).lower():
+                vpcs_with_s3_ep.add(ep.get("VpcId"))
+        for n in nat_gws:
+            nid = n.get("NatGatewayId", "")
+            vpc_id = n.get("VpcId", "")
+            nat_bytes_14d = -1.0
+            try:
+                m_resp = cw.get_metric_statistics(
+                    Namespace="AWS/NATGateway",
+                    MetricName="BytesOutToDestination",
+                    Dimensions=[{"Name": "NatGatewayId", "Value": nid}],
+                    StartTime=now_utc - timedelta(days=14),
+                    EndTime=now_utc,
+                    Period=86400 * 14,
+                    Statistics=["Sum"],
+                )
+                pts = m_resp.get("Datapoints", [])
+                nat_bytes_14d = sum(float(p.get("Sum", 0.0)) for p in pts) if pts else 0.0
+            except Exception:
+                pass
+
+            if nat_bytes_14d == 0.0:
+                idle_nat_gw += 1
+                net_items.append({
+                    "resourceId": f"{nid} ({vpc_id})",
+                    "resourceName": nid,
+                    "subType": "IdleNATGW",
+                    "finding": "Idle",
+                    "currentConfig": f"NAT Gateway ({vpc_id}, 14일간 아웃바운드 트래픽 0 Byte)",
+                    "recommendedConfig": "미사용 유휴 NAT Gateway 삭제",
+                    "utilizationDetail": f"CloudWatch 14일 트래픽 0 Byte ({reg_label} 고정비 ${nat_hr}/hr × 730h = ${nat_mo_usd}/월)",
+                    "monthlySavingsUsd": nat_mo_usd,
+                    "environment": "-",
+                    "owner": "-",
+                    "actionGuidance": f"[{reg_label}] 14일간 트래픽이 없는 유휴 NAT Gateway({nid}) 삭제 시 월 고정비 ${nat_mo_usd} 즉시 절감",
+                })
+            elif vpc_id and vpc_id not in vpcs_with_s3_ep:
+                idle_nat_gw += 1
+                gb_str = f" (14일 트래픽 약 {nat_bytes_14d / (1024**3):.2f} GB)" if nat_bytes_14d > 0 else ""
+                net_items.append({
+                    "resourceId": f"{nid} ({vpc_id})",
+                    "resourceName": nid,
+                    "subType": "IdleNATGW",
+                    "finding": "NotOptimized",
+                    "currentConfig": f"NAT Gateway ({vpc_id} 내 S3 Gateway Endpoint 미설치)",
+                    "recommendedConfig": "무료 S3/DynamoDB Gateway VPC Endpoint 생성 및 비운영 NAT 통합",
+                    "utilizationDetail": f"전체 NAT GW {total_nat_gw}개 점검{gb_str}: {reg_label} 단가(${nat_hr}/hr · ${nat_gb}/GB × 730 = ${nat_mo_usd}/월)",
+                    "monthlySavingsUsd": nat_mo_usd,
+                    "environment": "-",
+                    "owner": "-",
+                    "actionGuidance": f"[{reg_label}] 무료 S3/DynamoDB Gateway VPC Endpoint 생성(${nat_gb}/GB 우회) 및 비운영 NAT 통합(월 ${nat_mo_usd})",
+                })
+    except Exception:
+        pass
+
+    # 6. Storage & Log Lifecycle Audit (90d+ EBS Snapshots, Never-Expire CloudWatch Logs, S3 No Lifecycle)
+    try:
+        ec2_snap = session.client("ec2", region_name=region, config=cfg)
+        for snap in ec2_snap.describe_snapshots(OwnerIds=["self"]).get("Snapshots", []):
+            st = snap.get("StartTime")
+            if st and (now_utc - st).days >= 90:
+                aged_ebs_cnt += 1
+                aged_ebs_gb += int(snap.get("VolumeSize", 0))
+        if aged_ebs_cnt > 0:
+            sav = round(aged_ebs_gb * ebs_snap_rate, 2)
+            stg_items.append({
+                "resourceId": f"ebs-snapshots-90d+ ({aged_ebs_cnt}개)",
+                "resourceName": f"90일 이상 경과된 노후 EBS 스냅샷 {aged_ebs_cnt}개 ({aged_ebs_gb} GB)",
+                "subType": "AgedEBSSnapshot",
+                "finding": "NotOptimized",
+                "currentConfig": f"EBS Snapshot {aged_ebs_cnt}개 (총 {aged_ebs_gb} GB)",
+                "recommendedConfig": "불필요 스냅샷 삭제 및 DLM 수명주기 적용",
+                "utilizationDetail": f"생성 후 90일 이상 경과된 장기 방치 스냅샷 ({reg_label} 단가 ${ebs_snap_rate}/GB-월)",
+                "monthlySavingsUsd": sav,
+                "savingsPercentage": 100.0,
+                "environment": "-",
+                "owner": "-",
+            })
+    except Exception:
+        pass
+
+    try:
+        logs_client = session.client("logs", region_name=region, config=cfg)
+        log_token = None
+        seen_logs = 0
+        while True:
+            lg_kwargs: Dict[str, Any] = {"limit": 50}
+            if log_token:
+                lg_kwargs["nextToken"] = log_token
+            lg_resp = logs_client.describe_log_groups(**lg_kwargs)
+            for lg in lg_resp.get("logGroups", []):
+                seen_logs += 1
+                if "retentionInDays" not in lg:
+                    never_log_cnt += 1
+                    never_log_gb += float(lg.get("storedBytes", 0)) / (1024**3)
+            log_token = lg_resp.get("nextToken")
+            if not log_token or seen_logs >= 500:
+                break
+        if never_log_cnt > 0:
+            never_log_gb = round(never_log_gb, 2)
+            sav = round(max(never_log_gb * cw_log_rate, 5.0), 2)
+            stg_items.append({
+                "resourceId": f"cw-logs-no-retention ({never_log_cnt}개)",
+                "resourceName": f"CloudWatch Logs 무기한 보관(Never Expire) 그룹 {never_log_cnt}개",
+                "subType": "CloudWatchLogsNoRetention",
+                "finding": "NotOptimized",
+                "currentConfig": f"Retention 미설정 ({never_log_cnt}개 그룹 · {never_log_gb} GB)",
+                "recommendedConfig": "보관 주기 14일~30일 설정",
+                "utilizationDetail": f"만료 기간 없이 영구 누적 과금 중인 로그 그룹 ({reg_label} 단가 ${cw_log_rate}/GB-월)",
+                "monthlySavingsUsd": sav,
+                "savingsPercentage": 80.0,
+                "environment": "-",
+                "owner": "-",
+            })
+    except Exception:
+        pass
+
+    try:
+        s3_client = session.client("s3", region_name=region, config=cfg)
+        for b in s3_client.list_buckets().get("Buckets", []):
+            bname = b.get("Name", "")
+            if not bname:
+                continue
+            try:
+                s3_client.get_bucket_lifecycle_configuration(Bucket=bname)
+            except Exception as s3_err:
+                err_code = ""
+                if hasattr(s3_err, "response"):
+                    err_code = str(s3_err.response.get("Error", {}).get("Code", ""))
+                if err_code == "NoSuchLifecycleConfiguration":
+                    s3_no_lc_cnt += 1
+        if s3_no_lc_cnt > 0:
+            stg_items.append({
+                "resourceId": f"s3-no-lifecycle ({s3_no_lc_cnt}개)",
+                "resourceName": f"S3 Lifecycle 미설정 버킷 {s3_no_lc_cnt}개",
+                "subType": "S3NoLifecycle",
+                "finding": "NotOptimized",
+                "currentConfig": f"수명주기 정책 미설정 버킷 {s3_no_lc_cnt}개",
+                "recommendedConfig": "Intelligent-Tiering 또는 Glacier 전환 규칙 설정",
+                "utilizationDetail": f"S3 수명주기(Lifecycle) 미설정 버킷 {s3_no_lc_cnt}개 감지",
+                "monthlySavingsUsd": 0.0,
+                "savingsPercentage": 0.0,
+                "environment": "-",
+                "owner": "-",
+                "actionGuidance": "불필요한 과거 객체/멀티파트 업로드 자동 만료 및 스토리지 클래스 전환 정책 적용",
+            })
+    except Exception:
+        pass
+
+    # 7. Cost Explorer (last 30d total spend)
+    try:
+        ce = session.client("ce", region_name="us-east-1", config=cfg)
+        end_d = now_utc.date()
+        start_d = end_d - timedelta(days=30)
+        res_ce = ce.get_cost_and_usage(
+            TimePeriod={"Start": start_d.isoformat(), "End": end_d.isoformat()},
+            Granularity="MONTHLY",
+            Metrics=["UnblendedCost"],
+        )
+        total_bill = sum(float(r["Total"]["UnblendedCost"]["Amount"]) for r in res_ce.get("ResultsByTime", []))
+        ce_summary["lastMonthTotalUsd"] = round(total_bill, 2)
+    except Exception:
+        pass
+
     return {
         "extendedSupport": ext_items,
         "networkAudit": {
@@ -1538,9 +1738,24 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
                 "unattachedEipCount": unattached_eip,
                 "totalAlbCount": total_alb,
                 "idleOrNoTargetAlbCount": idle_alb,
+                "totalNatGwCount": total_nat_gw,
+                "idleOrRedundantNatGwCount": idle_nat_gw,
             },
             "items": net_items,
         },
+        "storageLifecycleAudit": {
+            "summary": {
+                "agedEbsSnapshotCount": aged_ebs_cnt,
+                "agedEbsSnapshotTotalGb": aged_ebs_gb,
+                "agedRdsSnapshotCount": 0,
+                "agedRdsSnapshotTotalGb": 0,
+                "neverExpireLogGroupCount": never_log_cnt,
+                "neverExpireLogTotalGb": never_log_gb,
+                "s3NoLifecycleBucketCount": s3_no_lc_cnt,
+            },
+            "items": stg_items,
+        },
+        "costExplorer": ce_summary,
     }
 
 
@@ -1611,18 +1826,28 @@ def collect_from_aws_live(
     extra = _collect_extended_and_network_live(session, region, account_id, cfg)
     fx_info = fetch_aws_invoice_krw_rate(session, account_id, cfg)
 
+    if aws_access_key_id and aws_secret_access_key:
+        source_mode = "live_sts"
+    elif profile_name:
+        source_mode = "aws_profile"
+    elif os.getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI"):
+        source_mode = "aws_pod_identity"
+    else:
+        source_mode = "aws_default"
+
     raw = {
         "metadata": {
             "accountId": account_id,
             "accountAlias": f"aws-{account_id}",
             "region": region,
             "collectedAt": datetime.now(timezone.utc).isoformat(),
-            "sourceMode": "live_sts" if aws_access_key_id else "aws_profile",
+            "sourceMode": source_mode,
             "lookBackPeriodInDays": 14,
             "computeOptimizerStatus": co_status,
             "computeOptimizerNote": co_note,
         },
         "exchangeRateInfo": fx_info,
+        "costExplorer": extra["costExplorer"],
         "ec2": _paginate_co(co.get_ec2_instance_recommendations, "instanceRecommendations"),
         "ebs": _paginate_co(co.get_ebs_volume_recommendations, "volumeRecommendations"),
         "rds": _paginate_co(co.get_rds_database_recommendations, "rdsDBRecommendations"),
@@ -1631,6 +1856,7 @@ def collect_from_aws_live(
         "idle": _paginate_co(co.get_idle_recommendations, "idleRecommendations"),
         "extendedSupport": extra["extendedSupport"],
         "networkAudit": extra["networkAudit"],
+        "storageLifecycleAudit": extra["storageLifecycleAudit"],
     }
 
     return raw

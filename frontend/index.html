@@ -83,16 +83,16 @@
           <div class="flex items-center gap-2 flex-wrap">
             <h1 class="text-lg font-bold tracking-tight text-slate-900 dark:text-white">AWS Compute Optimizer FinOps Studio</h1>
             <span id="sourceBadge" class="px-2.5 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-              DEMO DATASET
+              READY (진단 대기)
             </span>
-            <button id="clearSessionBtn" onclick="resetDemoData()"
-              title="업로드된 스냅샷 세션을 지우고 기본 데모 데이터로 복원합니다"
-              class="hidden px-2 py-0.5 text-[11px] font-bold rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-500/30 cursor-pointer transition">
-              🔄 데모 초기화
+            <button id="quickRescanBtn" onclick="quickPodIdentityScan()"
+              title="EKS Pod Identity(또는 기본 AWS IAM Role)로 실시간 재진단을 실행합니다"
+              class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-blue-500/15 hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-500/30 cursor-pointer transition">
+              🔄 실시간 재진단
             </button>
           </div>
           <p id="accountSubtext" class="text-xs text-slate-500 dark:text-slate-400">
-            Account: 123456789012 | Region: ap-northeast-2 | Read-Only 안전 진단 모드
+            Account: - | Region: ap-northeast-2 | Read-Only 안전 진단 모드
           </p>
         </div>
       </div>
@@ -365,7 +365,7 @@
           <!-- EC2 Graviton Toggle -->
           <label class="inline-flex items-center gap-2 cursor-pointer bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 text-xs select-none"
             title="체크 해제 시 EC2 권고에서 Graviton(ARM64) 전환을 제외하고 동일 아키텍처(x86) 리사이징 옵션만 제안합니다.">
-            <input id="ec2GravitonToggle" type="checkbox" checked onchange="toggleEc2Graviton(this.checked)"
+            <input id="ec2GravitonToggle" type="checkbox" onchange="toggleEc2Graviton(this.checked)"
               class="w-3.5 h-3.5 accent-orange-500 rounded cursor-pointer" />
             <span class="font-semibold text-slate-700 dark:text-slate-200">EC2 Graviton(ARM64) 제안 포함</span>
           </label>
@@ -658,10 +658,6 @@
               class="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer transition shadow-sm">
               🔍 Read-Only 실시간 Compute Optimizer 진단 실행
             </button>
-            <button onclick="resetDemoData()"
-              class="w-full py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium cursor-pointer transition">
-              🔄 샘플 데모 데이터셋으로 복원
-            </button>
           </div>
         </div>
       </div>
@@ -767,9 +763,6 @@
 
     async function fetchDashboard() {
       initTheme();
-      if (window.STUDIO_DEMO_RAW) {
-        currentRawPayload = window.STUDIO_DEMO_RAW;
-      }
 
       // 1. Check if user has an active uploaded snapshot in sessionStorage
       try {
@@ -777,7 +770,7 @@
         if (cachedRawStr && window.normalizeDataset) {
           const cachedRaw = JSON.parse(cachedRawStr);
           currentRawPayload = cachedRaw;
-          const grav = document.getElementById('ec2GravitonToggle')?.checked ?? true;
+          const grav = document.getElementById('ec2GravitonToggle')?.checked ?? false;
           const excl = document.getElementById('excludeOptimizedToggle')?.checked ?? false;
           dashboardState = window.normalizeDataset(cachedRaw, grav, excl);
           if (dashboardState.metadata && (!dashboardState.metadata.sourceMode || dashboardState.metadata.sourceMode === 'demo')) {
@@ -789,10 +782,10 @@
         }
       } catch (e) {}
 
-      // 2. Check if local FastAPI backend is running
+      // 2. Fetch live state from FastAPI backend
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 800);
+        const timeoutId = setTimeout(() => controller.abort(), 10000);
         const res = await fetch('/api/dashboard', { signal: controller.signal });
         clearTimeout(timeoutId);
         if (res.ok) {
@@ -804,13 +797,6 @@
         }
       } catch (e) {
         isBackendAvailable = false;
-      }
-
-      // 3. Fallback to standalone Demo Dataset
-      if (window.STUDIO_DEMO_STATE) {
-        dashboardState = JSON.parse(JSON.stringify(window.STUDIO_DEMO_STATE));
-        applyExchangeRateFromState();
-        renderAll();
       }
     }
 
@@ -867,21 +853,15 @@
       }
 
       const modeMap = {
-        demo: 'DEMO DATASET (시연 데이터)',
+        empty: 'READY (진단 대기 중)',
         cloudshell_snapshot: 'CLOUDSHELL SNAPSHOT (실제 계정)',
         merged_snapshots: 'MULTI-SNAPSHOT MERGED (통합 분석)',
         live_sts: 'LIVE STS SESSION (실시간 연결)',
-        aws_profile: 'AWS SSO / PROFILE (실시간 연결)'
+        aws_profile: 'AWS SSO / PROFILE (실시간 연결)',
+        aws_pod_identity: 'EKS POD IDENTITY (실시간 연결)',
+        aws_default: 'AWS IAM ROLE (실시간 연결)'
       };
       document.getElementById('sourceBadge').textContent = modeMap[meta.sourceMode] || meta.sourceMode;
-      const clearBtn = document.getElementById('clearSessionBtn');
-      if (clearBtn) {
-        if (meta.sourceMode && meta.sourceMode !== 'demo') {
-          clearBtn.classList.remove('hidden');
-        } else {
-          clearBtn.classList.add('hidden');
-        }
-      }
       document.getElementById('accountSubtext').textContent =
         `Account: ${meta.accountId} (${meta.accountAlias}) | Region: ${meta.region} | CO 상태: ${meta.computeOptimizerStatus || 'Active'} | 100% Read-Only 안전 점검`;
 
@@ -1332,7 +1312,7 @@
     }
 
     async function toggleExcludeOptimized(excluded) {
-      const grav = document.getElementById('ec2GravitonToggle')?.checked ?? true;
+      const grav = document.getElementById('ec2GravitonToggle')?.checked ?? false;
       if (window.normalizeDataset && currentRawPayload) {
         dashboardState = window.normalizeDataset(currentRawPayload, grav, excluded);
         renderAll();
@@ -1363,7 +1343,7 @@
           return;
         }
       }
-      const grav = document.getElementById('ec2GravitonToggle')?.checked ?? true;
+      const grav = document.getElementById('ec2GravitonToggle')?.checked ?? false;
       const excl = document.getElementById('excludeOptimizedToggle')?.checked ?? false;
       const src = encodeURIComponent(currentFxSource || 'AWS Invoice / 기준환율');
       const url = type === 'excel'
@@ -1378,7 +1358,7 @@
         window.exportReportHtml(dashboardState, rate, currentFxSource);
         return;
       }
-      const grav = document.getElementById('ec2GravitonToggle')?.checked ?? true;
+      const grav = document.getElementById('ec2GravitonToggle')?.checked ?? false;
       const excl = document.getElementById('excludeOptimizedToggle')?.checked ?? false;
       const src = encodeURIComponent(currentFxSource || 'AWS Invoice / 기준환율');
       window.open(`/api/reports/html?krw_rate=${rate}&allow_ec2_graviton=${grav}&exclude_optimized=${excl}&krw_rate_source=${src}`, '_blank');
@@ -1489,7 +1469,7 @@
       currentRawPayload = combinedRaw;
       saveSessionPayload(currentRawPayload);
 
-      const grav = document.getElementById('ec2GravitonToggle')?.checked ?? true;
+      const grav = document.getElementById('ec2GravitonToggle')?.checked ?? false;
       const excl = document.getElementById('excludeOptimizedToggle')?.checked ?? false;
       dashboardState = window.normalizeDataset(currentRawPayload, grav, excl);
       currentPage = 1;
@@ -1555,14 +1535,37 @@
       }
     }
 
-    async function resetDemoData() {
+    async function quickPodIdentityScan() {
+      const btn = document.getElementById('quickRescanBtn');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ 진단 중...';
+      }
       saveSessionPayload(null);
-      currentRawPayload = window.STUDIO_DEMO_RAW;
-      dashboardState = JSON.parse(JSON.stringify(window.STUDIO_DEMO_STATE));
-      currentPage = 1;
-      applyExchangeRateFromState();
-      renderAll();
-      closeCloudShellModal();
+      try {
+        const region = document.getElementById('liveRegionSelect')?.value || 'ap-northeast-2';
+        const res = await fetch('/api/scan-live', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ region, mode: 'profile' })
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          alert('실시간 진단 실패: ' + (err.detail || res.statusText));
+          return;
+        }
+        dashboardState = await res.json();
+        currentPage = 1;
+        applyExchangeRateFromState();
+        renderAll();
+      } catch (err) {
+        alert('실시간 진단 호출에 실패했습니다: ' + err.message);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '🔄 실시간 재진단';
+        }
+      }
     }
 
     // Global Drag & Drop with Full-Screen Overlay

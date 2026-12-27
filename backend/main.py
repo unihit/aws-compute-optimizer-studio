@@ -5,13 +5,15 @@ JSON snapshot import, EC2 Graviton preference toggle, and Excel (.xlsx) / Word (
 """
 
 import json
+import os
+import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Dict, Any
 from fastapi import FastAPI, UploadFile, File, HTTPException, Query
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
-from backend.mock_data import get_sample_dataset
 from backend.collector import (
     normalize_dataset,
     merge_raw_snapshots,
@@ -34,13 +36,70 @@ FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 SNAPSHOT_CACHE_FILE = Path(__file__).resolve().parent / ".last_snapshot.json"
 
 
+def _get_empty_payload(region: Optional[str] = None) -> Dict[str, Any]:
+    target_region = region or os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "ap-northeast-2"
+    return {
+        "metadata": {
+            "accountId": "-",
+            "accountAlias": "미연결",
+            "region": target_region,
+            "collectedAt": datetime.now(timezone.utc).isoformat(),
+            "sourceMode": "empty",
+            "lookBackPeriodInDays": 14,
+            "computeOptimizerStatus": "Pending",
+            "computeOptimizerNote": "AWS 실시간 진단을 실행 중이거나 대기 중입니다. 상단의 '실시간 재진단' 버튼 또는 AWS 연결 창에서 진단을 실행하세요.",
+        },
+        "exchangeRateInfo": {
+            "rate": 1384.50,
+            "source": "AWS Invoice 기준환율",
+            "mode": "aws_invoice",
+        },
+        "costExplorer": {
+            "lastMonthTotalUsd": 0.0,
+            "billingPeriod": "최근 30일 청구 기준",
+        },
+        "ec2": [],
+        "ebs": [],
+        "rds": [],
+        "ecs": [],
+        "lambda": [],
+        "idle": [],
+        "extendedSupport": [],
+        "networkAudit": {
+            "summary": {
+                "totalEipCount": 0,
+                "unattachedEipCount": 0,
+                "totalAlbCount": 0,
+                "idleOrNoTargetAlbCount": 0,
+                "totalNatGwCount": 0,
+                "idleOrRedundantNatGwCount": 0,
+            },
+            "items": [],
+        },
+        "storageLifecycleAudit": {
+            "summary": {
+                "agedEbsSnapshotCount": 0,
+                "agedEbsSnapshotTotalGb": 0,
+                "agedRdsSnapshotCount": 0,
+                "agedRdsSnapshotTotalGb": 0,
+                "neverExpireLogGroupCount": 0,
+                "neverExpireLogTotalGb": 0.0,
+                "s3NoLifecycleBucketCount": 0,
+            },
+            "items": [],
+        },
+    }
+
+
 def _load_initial_payload() -> Dict[str, Any]:
     if SNAPSHOT_CACHE_FILE.exists():
         try:
-            return json.loads(SNAPSHOT_CACHE_FILE.read_text(encoding="utf-8"))
+            cached = json.loads(SNAPSHOT_CACHE_FILE.read_text(encoding="utf-8"))
+            if cached.get("metadata", {}).get("sourceMode") != "demo":
+                return cached
         except Exception:
             pass
-    return get_sample_dataset()
+    return _get_empty_payload()
 
 
 def _save_payload_cache(payload: Dict[str, Any]) -> None:
@@ -52,7 +111,7 @@ def _save_payload_cache(payload: Dict[str, Any]) -> None:
 
 # In-memory raw payload & preferences so toggling EC2 Graviton or Exclude Optimized dynamically re-evaluates
 CURRENT_RAW_PAYLOAD: Dict[str, Any] = _load_initial_payload()
-ALLOW_EC2_GRAVITON: bool = True
+ALLOW_EC2_GRAVITON: bool = False
 EXCLUDE_OPTIMIZED: bool = False
 CURRENT_STATE: Dict[str, Any] = normalize_dataset(
     CURRENT_RAW_PAYLOAD,
@@ -97,16 +156,42 @@ def update_preferences(req: PreferencesRequest):
     return CURRENT_STATE
 
 
+def _run_startup_pod_identity_scan() -> None:
+    global CURRENT_RAW_PAYLOAD, CURRENT_STATE
+    region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "ap-northeast-2"
+    try:
+        scanned = collect_from_aws_live(region=region)
+        CURRENT_RAW_PAYLOAD = scanned
+        _save_payload_cache(CURRENT_RAW_PAYLOAD)
+        CURRENT_STATE = normalize_dataset(
+            CURRENT_RAW_PAYLOAD,
+            allow_ec2_graviton=ALLOW_EC2_GRAVITON,
+            exclude_optimized=EXCLUDE_OPTIMIZED,
+        )
+    except Exception as exc:
+        print(f"[startup-scan] Pod Identity auto-scan failed: {exc}", flush=True)
+
+
+@app.on_event("startup")
+def on_startup_auto_scan():
+    if (
+        os.getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI")
+        and CURRENT_RAW_PAYLOAD.get("metadata", {}).get("sourceMode") == "empty"
+    ):
+        threading.Thread(target=_run_startup_pod_identity_scan, daemon=True).start()
+
+
 @app.post("/api/reset-demo")
-def reset_to_demo(region: str = "ap-northeast-2"):
-    """Resets workspace back to the rich sample dataset."""
+@app.post("/api/reset")
+def reset_to_empty(region: str = "ap-northeast-2"):
+    """Clears cached snapshot and resets workspace to an empty state."""
     global CURRENT_RAW_PAYLOAD, CURRENT_STATE
     if SNAPSHOT_CACHE_FILE.exists():
         try:
             SNAPSHOT_CACHE_FILE.unlink()
         except Exception:
             pass
-    CURRENT_RAW_PAYLOAD = get_sample_dataset(region=region)
+    CURRENT_RAW_PAYLOAD = _get_empty_payload(region=region)
     CURRENT_STATE = normalize_dataset(
         CURRENT_RAW_PAYLOAD,
         allow_ec2_graviton=ALLOW_EC2_GRAVITON,

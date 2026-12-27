@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+__pycache__
+*.pyc
+*.bat
+screenshots
+.last_snapshot.json
+README.md
+build_engine.py
+index.html
+engine.js
