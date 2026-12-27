@@ -29,7 +29,7 @@ from backend.report_generator import (
 app = FastAPI(
     title="AWS Compute Optimizer FinOps Studio",
     description="Browser-based AWS Resource Cost Optimization & Multi-Format Report Engine",
-    version="1.1.0",
+    version="1.3.0",
 )
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -122,7 +122,7 @@ CURRENT_STATE: Dict[str, Any] = normalize_dataset(
 
 class LiveScanRequest(BaseModel):
     region: str = "ap-northeast-2"
-    mode: str = "sts"  # "sts" or "profile"
+    mode: str = "iam_role"  # "iam_role", "sts", or "profile"
     aws_access_key_id: Optional[str] = None
     aws_secret_access_key: Optional[str] = None
     aws_session_token: Optional[str] = None

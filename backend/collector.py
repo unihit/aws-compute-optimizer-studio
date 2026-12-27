@@ -1169,6 +1169,7 @@ def normalize_dataset(
             "annualSavingsUsd": round(monthly_sav * 12, 2),
             "savingsPercentage": round(sav_pct, 1),
             "actionGuidance": rec.get("actionGuidance", "수명주기 정책 설정 및 노후 백업 정리"),
+            "detailItems": rec.get("detailItems", []),
             "tags": {},
         })
 
@@ -1539,7 +1540,7 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
             healthy_cnt = 0
             for tg in tgs:
                 th = elbv2.describe_target_health(TargetGroupArn=tg["TargetGroupArn"]).get("TargetHealthDescriptions", [])
-                healthy_cnt += len(th)
+                healthy_cnt += sum(1 for t in th if (t.get("TargetHealth") or {}).get("State") == "healthy")
             if len(tgs) == 0 or healthy_cnt == 0:
                 idle_alb += 1
                 net_items.append({
@@ -1624,12 +1625,16 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
     # 6. Storage & Log Lifecycle Audit (90d+ EBS Snapshots, Never-Expire CloudWatch Logs, S3 No Lifecycle)
     try:
         ec2_snap = session.client("ec2", region_name=region, config=cfg)
+        aged_snap_details = []
         for snap in ec2_snap.describe_snapshots(OwnerIds=["self"]).get("Snapshots", []):
             st = snap.get("StartTime")
             if st and (now_utc - st).days >= 90:
                 aged_ebs_cnt += 1
-                aged_ebs_gb += int(snap.get("VolumeSize", 0))
+                sz = int(snap.get("VolumeSize", 0))
+                aged_ebs_gb += sz
+                aged_snap_details.append((sz, f"{snap.get('SnapshotId', '')} ({sz} GB, {(now_utc - st).days}일 경과)"))
         if aged_ebs_cnt > 0:
+            aged_snap_details.sort(key=lambda x: x[0], reverse=True)
             sav = round(aged_ebs_gb * ebs_snap_rate, 2)
             stg_items.append({
                 "resourceId": f"ebs-snapshots-90d+ ({aged_ebs_cnt}개)",
@@ -1643,6 +1648,7 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
                 "savingsPercentage": 100.0,
                 "environment": "-",
                 "owner": "-",
+                "detailItems": [d[1] for d in aged_snap_details[:10]],
             })
     except Exception:
         pass
@@ -1651,6 +1657,7 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
         logs_client = session.client("logs", region_name=region, config=cfg)
         log_token = None
         seen_logs = 0
+        never_log_details = []
         while True:
             lg_kwargs: Dict[str, Any] = {"limit": 50}
             if log_token:
@@ -1660,11 +1667,14 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
                 seen_logs += 1
                 if "retentionInDays" not in lg:
                     never_log_cnt += 1
-                    never_log_gb += float(lg.get("storedBytes", 0)) / (1024**3)
+                    gb_val = float(lg.get("storedBytes", 0)) / (1024**3)
+                    never_log_gb += gb_val
+                    never_log_details.append((gb_val, f"{lg.get('logGroupName', '')} ({gb_val:.3f} GB)"))
             log_token = lg_resp.get("nextToken")
             if not log_token or seen_logs >= 500:
                 break
         if never_log_cnt > 0:
+            never_log_details.sort(key=lambda x: x[0], reverse=True)
             never_log_gb = round(never_log_gb, 2)
             sav = round(max(never_log_gb * cw_log_rate, 5.0), 2)
             stg_items.append({
@@ -1679,12 +1689,14 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
                 "savingsPercentage": 80.0,
                 "environment": "-",
                 "owner": "-",
+                "detailItems": [d[1] for d in never_log_details[:10]],
             })
     except Exception:
         pass
 
     try:
         s3_client = session.client("s3", region_name=region, config=cfg)
+        s3_no_lc_names = []
         for b in s3_client.list_buckets().get("Buckets", []):
             bname = b.get("Name", "")
             if not bname:
@@ -1697,7 +1709,9 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
                     err_code = str(s3_err.response.get("Error", {}).get("Code", ""))
                 if err_code == "NoSuchLifecycleConfiguration":
                     s3_no_lc_cnt += 1
+                    s3_no_lc_names.append(bname)
         if s3_no_lc_cnt > 0:
+            s3_no_lc_names.sort()
             stg_items.append({
                 "resourceId": f"s3-no-lifecycle ({s3_no_lc_cnt}개)",
                 "resourceName": f"S3 Lifecycle 미설정 버킷 {s3_no_lc_cnt}개",
@@ -1711,6 +1725,7 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
                 "environment": "-",
                 "owner": "-",
                 "actionGuidance": "불필요한 과거 객체/멀티파트 업로드 자동 만료 및 스토리지 클래스 전환 정책 적용",
+                "detailItems": s3_no_lc_names[:10],
             })
     except Exception:
         pass
