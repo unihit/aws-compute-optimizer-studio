@@ -334,8 +334,48 @@ body = r"""
         savPct = 0.0;
       }
 
-      const rOps = extractMetric(rec.utilizationMetrics, 'VolumeReadOps');
-      const wOps = extractMetric(rec.utilizationMetrics, 'VolumeWriteOps');
+      const metricsEbs = rec.utilizationMetrics || [];
+      const rOps = extractMetric(metricsEbs, 'VolumeReadOps');
+      const wOps = extractMetric(metricsEbs, 'VolumeWriteOps');
+      const rBytes = extractMetric(metricsEbs, 'VolumeReadBytes');
+      const wBytes = extractMetric(metricsEbs, 'VolumeWriteBytes');
+
+      const totalOps = Math.round(((Number(rOps) || 0) + (Number(wOps) || 0)) * 10) / 10;
+      const iopsPct = curIops > 0 ? Math.round((totalOps / curIops) * 1000) / 10 : null;
+
+      const hasTp = (rBytes !== null && rBytes !== undefined) || (wBytes !== null && wBytes !== undefined);
+      const rMb = hasTp ? Math.round(((Number(rBytes) || 0) / (1024 * 1024)) * 10) / 10 : null;
+      const wMb = hasTp ? Math.round(((Number(wBytes) || 0) / (1024 * 1024)) * 10) / 10 : null;
+      const totalTp = hasTp ? Math.round(((rMb || 0) + (wMb || 0)) * 10) / 10 : null;
+      const tpPct = (hasTp && curTp > 0) ? Math.round((totalTp / curTp) * 1000) / 10 : null;
+
+      const utilParts = [
+        iopsPct !== null
+          ? `IOPS: ${totalOps.toLocaleString()} / ${curIops.toLocaleString()} (${iopsPct}%)`
+          : `Read ${rOps || 0} IOPS / Write ${wOps || 0} IOPS`
+      ];
+      if (hasTp) {
+        utilParts.push(
+          tpPct !== null
+            ? `Throughput: ${totalTp.toLocaleString()} / ${curTp.toLocaleString()} MB/s (${tpPct}%)`
+            : `Throughput: Read ${rMb} / Write ${wMb} MB/s`
+        );
+      }
+      const utilSummary = utilParts.join(' · ');
+
+      const ebsMetrics = {
+        readOps: Math.round((Number(rOps) || 0) * 10) / 10,
+        writeOps: Math.round((Number(wOps) || 0) * 10) / 10,
+        totalOps,
+        baselineIops: curIops,
+        iopsPct,
+        readThroughputMBs: rMb,
+        writeThroughputMBs: wMb,
+        totalThroughputMBs: totalTp,
+        baselineThroughputMBs: curTp,
+        throughputPct: tpPct,
+        hasThroughput: hasTp
+      };
 
       const curVolSize = Number(cur.volumeSize || 0);
       const curBaseIops = Number(cur.volumeBaselineIOPS || 0);
@@ -357,7 +397,8 @@ body = r"""
         compatibilityWarning: ebsWarn,
         migrationEffort: 'VeryLow', performanceRisk: rec.currentPerformanceRisk || 'VeryLow',
         platformDifferences: [],
-        utilizationSummary: `Read ${rOps || 0} IOPS / Write ${wOps || 0} IOPS`,
+        utilizationSummary: utilSummary,
+        ebsMetrics,
         projectedSummary: (findingEbs === 'Optimized') ? '현재 적정 볼륨 유지' : (sameType ? '동일 타입 IOPS/Throughput 성능 조정 (무중단)' : 'gp3 전환 (무중단 ModifyVolume 가능)'),
         cpuMax: null, memoryMax: null,
         monthlySavingsUsd: Math.round(monthlySav * 100) / 100,

@@ -620,8 +620,45 @@ def normalize_dataset(
         monthly_sav = float(sav_obj.get("estimatedMonthlySavings", {}).get("value", 0.0))
         sav_pct = float(sav_obj.get("savingsOpportunityPercentage", 0.0))
 
-        r_ops = _extract_metric(rec.get("utilizationMetrics", []), "VolumeReadOps")
-        w_ops = _extract_metric(rec.get("utilizationMetrics", []), "VolumeWriteOps")
+        metrics_ebs = rec.get("utilizationMetrics", [])
+        r_ops = _extract_metric(metrics_ebs, "VolumeReadOps")
+        w_ops = _extract_metric(metrics_ebs, "VolumeWriteOps")
+        r_bytes = _extract_metric(metrics_ebs, "VolumeReadBytes")
+        w_bytes = _extract_metric(metrics_ebs, "VolumeWriteBytes")
+
+        total_ops = round((r_ops or 0.0) + (w_ops or 0.0), 1)
+        iops_pct = round(total_ops / cur_iops * 100, 1) if cur_iops > 0 else None
+
+        has_tp = (r_bytes is not None) or (w_bytes is not None)
+        r_mb = round((r_bytes or 0.0) / (1024 * 1024), 1) if has_tp else None
+        w_mb = round((w_bytes or 0.0) / (1024 * 1024), 1) if has_tp else None
+        total_tp = round((r_mb or 0.0) + (w_mb or 0.0), 1) if has_tp else None
+        tp_pct = round(total_tp / cur_tp * 100, 1) if (has_tp and cur_tp > 0) else None
+
+        util_parts = [
+            f"IOPS: {total_ops:,.1f} / {cur_iops:,} ({iops_pct}%)" if iops_pct is not None
+            else f"Read {r_ops or 0} IOPS / Write {w_ops or 0} IOPS"
+        ]
+        if has_tp:
+            util_parts.append(
+                f"Throughput: {total_tp:,.1f} / {cur_tp:,} MB/s ({tp_pct}%)" if tp_pct is not None
+                else f"Throughput: Read {r_mb} / Write {w_mb} MB/s"
+            )
+        util_summary = " · ".join(util_parts)
+
+        ebs_metrics = {
+            "readOps": round(r_ops or 0.0, 1),
+            "writeOps": round(w_ops or 0.0, 1),
+            "totalOps": total_ops,
+            "baselineIops": cur_iops,
+            "iopsPct": iops_pct,
+            "readThroughputMBs": r_mb,
+            "writeThroughputMBs": w_mb,
+            "totalThroughputMBs": total_tp,
+            "baselineThroughputMBs": cur_tp,
+            "throughputPct": tp_pct,
+            "hasThroughput": has_tp,
+        }
 
         finding_ebs = _normalize_finding(rec.get("finding", "NotOptimized"))
         if finding_ebs == "Optimized" or rec_str == cur_str:
@@ -657,7 +694,8 @@ def normalize_dataset(
             "migrationEffort": "VeryLow",
             "performanceRisk": rec.get("currentPerformanceRisk", "VeryLow"),
             "platformDifferences": [],
-            "utilizationSummary": f"Read {r_ops or 0} IOPS / Write {w_ops or 0} IOPS",
+            "utilizationSummary": util_summary,
+            "ebsMetrics": ebs_metrics,
             "projectedSummary": (
                 "현재 적정 볼륨 유지"
                 if finding_ebs == "Optimized"

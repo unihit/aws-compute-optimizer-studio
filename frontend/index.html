@@ -792,9 +792,9 @@
           `}
         </div>
 
-        <div class="rounded-xl p-4 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1.5">
+        <div class="rounded-xl p-4 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2">
           <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">최근 14일 피크 사용률 / 근거</div>
-          <div class="text-slate-800 dark:text-slate-200 font-semibold leading-relaxed">${escapeHtml(item.utilizationSummary)}</div>
+          ${item.ebsMetrics ? renderEbsMetricsHtml(item.ebsMetrics, false) : `<div class="text-slate-800 dark:text-slate-200 font-semibold leading-relaxed">${escapeHtml(item.utilizationSummary)}</div>`}
           ${item.projectedSummary ? `<div class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(item.projectedSummary)}</div>` : ''}
         </div>
 
@@ -833,6 +833,82 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') closeItemDetailDrawer();
     });
+
+    function ebsPctStyle(pct) {
+      if (pct >= 90) return { bar: 'bg-rose-500', text: 'text-rose-600 dark:text-rose-400', label: '포화 근접' };
+      if (pct >= 75) return { bar: 'bg-amber-500', text: 'text-amber-600 dark:text-amber-400', label: '높음' };
+      return { bar: 'bg-emerald-500', text: 'text-emerald-600 dark:text-emerald-400', label: '여유' };
+    }
+
+    function renderEbsMetricsHtml(em, compact = false) {
+      if (!em) return '';
+      const iopsPct = (em.iopsPct !== null && em.iopsPct !== undefined) ? Number(em.iopsPct) : null;
+      const tpPct = (em.throughputPct !== null && em.throughputPct !== undefined) ? Number(em.throughputPct) : null;
+      const iopsSt = ebsPctStyle(iopsPct ?? 0);
+      const tpSt = ebsPctStyle(tpPct ?? 0);
+      const iopsWidth = Math.min(100, Math.max(0, iopsPct ?? 0));
+      const tpWidth = Math.min(100, Math.max(0, tpPct ?? 0));
+
+      const iopsVal = em.baselineIops > 0
+        ? `${Number(em.totalOps || 0).toLocaleString()} / ${Number(em.baselineIops).toLocaleString()}`
+        : `${Number(em.totalOps || 0).toLocaleString()} IOPS`;
+      const tpVal = em.hasThroughput
+        ? (em.baselineThroughputMBs > 0
+          ? `${Number(em.totalThroughputMBs || 0).toLocaleString()} / ${Number(em.baselineThroughputMBs).toLocaleString()} MB/s`
+          : `${Number(em.totalThroughputMBs || 0).toLocaleString()} MB/s`)
+        : '미수집 (재진단 필요)';
+
+      if (compact) {
+        return `
+          <div class="space-y-1.5 min-w-[185px]">
+            <div>
+              <div class="flex items-center justify-between gap-2 text-[11px]">
+                <span class="font-bold text-slate-600 dark:text-slate-300">IOPS</span>
+                <span class="font-mono font-semibold text-slate-800 dark:text-slate-200">${iopsVal}${iopsPct !== null ? ` <span class="font-bold ${iopsSt.text}">(${iopsPct}%)</span>` : ''}</span>
+              </div>
+              ${iopsPct !== null ? `<div class="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden mt-0.5"><div class="h-full rounded-full ${iopsSt.bar}" style="width:${iopsWidth}%"></div></div>` : ''}
+            </div>
+            <div>
+              <div class="flex items-center justify-between gap-2 text-[11px]">
+                <span class="font-bold text-slate-600 dark:text-slate-300">Throughput</span>
+                ${em.hasThroughput
+                  ? `<span class="font-mono font-semibold text-slate-800 dark:text-slate-200">${tpVal}${tpPct !== null ? ` <span class="font-bold ${tpSt.text}">(${tpPct}%)</span>` : ''}</span>`
+                  : `<span class="text-[10px] text-slate-400 italic">${tpVal}</span>`}
+              </div>
+              ${em.hasThroughput && tpPct !== null ? `<div class="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden mt-0.5"><div class="h-full rounded-full ${tpSt.bar}" style="width:${tpWidth}%"></div></div>` : ''}
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="space-y-3">
+          <div class="rounded-lg p-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-extrabold text-slate-700 dark:text-slate-200">IOPS 사용량 (Baseline 대비)</span>
+              ${iopsPct !== null ? `<span class="text-[11px] font-extrabold ${iopsSt.text}">${iopsPct}% · ${iopsSt.label}</span>` : ''}
+            </div>
+            <div class="font-mono text-xs font-bold text-slate-900 dark:text-white">${iopsVal}</div>
+            ${iopsPct !== null ? `<div class="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden"><div class="h-full rounded-full ${iopsSt.bar}" style="width:${iopsWidth}%"></div></div>` : ''}
+            <div class="text-[11px] text-slate-500 dark:text-slate-400">Read ${Number(em.readOps || 0).toLocaleString()} IOPS · Write ${Number(em.writeOps || 0).toLocaleString()} IOPS</div>
+          </div>
+          <div class="rounded-lg p-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-extrabold text-slate-700 dark:text-slate-200">Throughput 처리량 (Baseline 대비)</span>
+              ${em.hasThroughput && tpPct !== null ? `<span class="text-[11px] font-extrabold ${tpSt.text}">${tpPct}% · ${tpSt.label}</span>` : ''}
+            </div>
+            ${em.hasThroughput ? `
+              <div class="font-mono text-xs font-bold text-slate-900 dark:text-white">${tpVal}</div>
+              ${tpPct !== null ? `<div class="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden"><div class="h-full rounded-full ${tpSt.bar}" style="width:${tpWidth}%"></div></div>` : ''}
+              <div class="text-[11px] text-slate-500 dark:text-slate-400">Read ${Number(em.readThroughputMBs || 0).toLocaleString()} MB/s · Write ${Number(em.writeThroughputMBs || 0).toLocaleString()} MB/s</div>
+            ` : `<div class="text-[11px] text-slate-400 italic">현재 JSON 스냅샷에는 VolumeReadBytes/WriteBytes 지표가 없습니다. 최신 진단 실행 시 표시됩니다.</div>`}
+          </div>
+          ${((iopsPct !== null && iopsPct >= 90) || (tpPct !== null && tpPct >= 90))
+            ? `<div class="text-[11px] font-semibold text-rose-700 dark:text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">⚠️ 기본 성능 한도의 90% 이상을 사용 중입니다. Compute Optimizer 권고에 따라 IOPS/Throughput 여유분 확보를 검토하세요.</div>`
+            : ''}
+        </div>
+      `;
+    }
 
     function escapeHtml(val) {
       return String(val ?? '')
@@ -1634,8 +1710,8 @@
               `}
             </td>
             <td class="py-3.5 px-4">
-              <div class="text-slate-800 dark:text-slate-200 font-medium">${safeUtil}</div>
-              <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">${safeProj}</div>
+              ${item.ebsMetrics ? renderEbsMetricsHtml(item.ebsMetrics, true) : `<div class="text-slate-800 dark:text-slate-200 font-medium">${safeUtil}</div>`}
+              <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">${safeProj}</div>
             </td>
             <td class="py-3.5 px-4">
               <span class="px-2 py-0.5 rounded text-[11px] font-semibold ${
