@@ -1572,6 +1572,10 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
         for n in nat_gws:
             nid = n.get("NatGatewayId", "")
             vpc_id = n.get("VpcId", "")
+            n_tags = n.get("Tags", []) or []
+            nat_name = _extract_tag(n_tags, "Name", nid)
+            nat_env = _extract_tag(n_tags, "Environment", "-")
+            nat_owner = _extract_tag(n_tags, "Owner", "-")
             nat_bytes_14d = -1.0
             try:
                 m_resp = cw.get_metric_statistics(
@@ -1592,31 +1596,31 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
                 idle_nat_gw += 1
                 net_items.append({
                     "resourceId": f"{nid} ({vpc_id})",
-                    "resourceName": nid,
+                    "resourceName": nat_name,
                     "subType": "IdleNATGW",
                     "finding": "Idle",
                     "currentConfig": f"NAT Gateway ({vpc_id}, 14일간 아웃바운드 트래픽 0 Byte)",
                     "recommendedConfig": "미사용 유휴 NAT Gateway 삭제",
                     "utilizationDetail": f"CloudWatch 14일 트래픽 0 Byte ({reg_label} 고정비 ${nat_hr}/hr × 730h = ${nat_mo_usd}/월)",
                     "monthlySavingsUsd": nat_mo_usd,
-                    "environment": "-",
-                    "owner": "-",
-                    "actionGuidance": f"[{reg_label}] 14일간 트래픽이 없는 유휴 NAT Gateway({nid}) 삭제 시 월 고정비 ${nat_mo_usd} 즉시 절감",
+                    "environment": nat_env,
+                    "owner": nat_owner,
+                    "actionGuidance": f"[{reg_label}] 14일간 트래픽이 없는 유휴 NAT Gateway({nat_name} / {nid}) 삭제 시 월 고정비 ${nat_mo_usd} 즉시 절감",
                 })
             elif vpc_id and vpc_id not in vpcs_with_s3_ep:
                 idle_nat_gw += 1
                 gb_str = f" (14일 트래픽 약 {nat_bytes_14d / (1024**3):.2f} GB)" if nat_bytes_14d > 0 else ""
                 net_items.append({
                     "resourceId": f"{nid} ({vpc_id})",
-                    "resourceName": nid,
+                    "resourceName": nat_name,
                     "subType": "IdleNATGW",
                     "finding": "NotOptimized",
                     "currentConfig": f"NAT Gateway ({vpc_id} 내 S3 Gateway Endpoint 미설치)",
                     "recommendedConfig": "무료 S3/DynamoDB Gateway VPC Endpoint 생성 및 비운영 NAT 통합",
                     "utilizationDetail": f"전체 NAT GW {total_nat_gw}개 점검{gb_str}: {reg_label} 단가(${nat_hr}/hr · ${nat_gb}/GB × 730 = ${nat_mo_usd}/월)",
                     "monthlySavingsUsd": nat_mo_usd,
-                    "environment": "-",
-                    "owner": "-",
+                    "environment": nat_env,
+                    "owner": nat_owner,
                     "actionGuidance": f"[{reg_label}] 무료 S3/DynamoDB Gateway VPC Endpoint 생성(${nat_gb}/GB 우회) 및 비운영 NAT 통합(월 ${nat_mo_usd})",
                 })
     except Exception:
@@ -2155,6 +2159,10 @@ try:
     for n in nat_gws:
         nid = n.get("NatGatewayId", "")
         vpc_id = n.get("VpcId", "")
+        ntags = n.get("Tags", []) or []
+        nat_name = next((t.get("Value") for t in ntags if t.get("Key") == "Name" and t.get("Value")), nid)
+        nat_env = next((t.get("Value") for t in ntags if t.get("Key") == "Environment" and t.get("Value")), "-")
+        nat_owner = next((t.get("Value") for t in ntags if t.get("Key") == "Owner" and t.get("Value")), "-")
         nat_bytes_14d = -1.0
         try:
             m_resp = cw.get_metric_statistics(
@@ -2174,22 +2182,22 @@ try:
         if nat_bytes_14d == 0.0:
             idle_nat += 1
             net_items.append({{
-                "resourceId": f"{{nid}} ({{vpc_id}})", "resourceName": nid, "subType": "IdleNATGW",
+                "resourceId": f"{{nid}} ({{vpc_id}})", "resourceName": nat_name, "subType": "IdleNATGW",
                 "finding": "Idle", "currentConfig": f"NAT Gateway ({{vpc_id}}, 14일간 아웃바운드 트래픽 0 Byte)",
                 "recommendedConfig": "미사용 유휴 NAT Gateway 삭제",
                 "utilizationDetail": f"CloudWatch 14일 트래픽 0 Byte ({{rp['label']}} 고정비 ${{rp['nat_hr']}}/hr × 730h = ${{nat_mo_usd}}/월)",
-                "monthlySavingsUsd": nat_mo_usd, "environment": "-", "owner": "-",
-                "actionGuidance": f"[{{rp['label']}}] 14일간 트래픽이 없는 유휴 NAT Gateway({{nid}}) 삭제 시 월 고정비 ${{nat_mo_usd}} 즉시 절감"
+                "monthlySavingsUsd": nat_mo_usd, "environment": nat_env, "owner": nat_owner,
+                "actionGuidance": f"[{{rp['label']}}] 14일간 트래픽이 없는 유휴 NAT Gateway({{nat_name}} / {{nid}}) 삭제 시 월 고정비 ${{nat_mo_usd}} 즉시 절감"
             }})
         elif vpc_id and vpc_id not in vpcs_with_s3_ep:
             idle_nat += 1
             gb_str = f" (14일 트래픽 약 {{nat_bytes_14d / (1024**3):.2f}} GB)" if nat_bytes_14d > 0 else ""
             net_items.append({{
-                "resourceId": f"{{nid}} ({{vpc_id}})", "resourceName": nid, "subType": "IdleNATGW",
+                "resourceId": f"{{nid}} ({{vpc_id}})", "resourceName": nat_name, "subType": "IdleNATGW",
                 "finding": "NotOptimized", "currentConfig": f"NAT Gateway ({{vpc_id}} 내 S3 Gateway Endpoint 미설치)",
                 "recommendedConfig": "무료 S3/DynamoDB Gateway VPC Endpoint 생성 및 비운영 NAT 통합",
                 "utilizationDetail": f"전체 NAT GW {{len(nat_gws)}}개 점검{{gb_str}}: {{rp['label']}} 단가(${{rp['nat_hr']}}/hr · ${{rp['nat_gb']}}/GB × 730 = ${{nat_mo_usd}}/월)",
-                "monthlySavingsUsd": nat_mo_usd, "environment": "-", "owner": "-",
+                "monthlySavingsUsd": nat_mo_usd, "environment": nat_env, "owner": nat_owner,
                 "actionGuidance": f"[{{rp['label']}}] 무료 S3/DynamoDB Gateway VPC Endpoint 생성(${{rp['nat_gb']}}/GB 우회) 및 비운영 NAT 통합(월 ${{nat_mo_usd}})"
             }})
 except Exception:
