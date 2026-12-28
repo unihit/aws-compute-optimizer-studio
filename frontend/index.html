@@ -1243,15 +1243,15 @@
       }
 
       acctSel.innerHTML = `<option value="ALL">모든 계정/리전 (${acctSet.size})</option>` +
-        Array.from(acctSet).sort().map(v => `<option value="${v}">${v}</option>`).join('');
+        Array.from(acctSet).sort().map(v => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join('');
       if (Array.from(acctSet).includes(prevAcct)) acctSel.value = prevAcct;
 
       envSel.innerHTML = `<option value="ALL">모든 환경 (${envSet.size})</option>` +
-        Array.from(envSet).sort().map(v => `<option value="${v}">Env: ${v}</option>`).join('');
+        Array.from(envSet).sort().map(v => `<option value="${escapeHtml(v)}">Env: ${escapeHtml(v)}</option>`).join('');
       if (Array.from(envSet).includes(prevEnv)) envSel.value = prevEnv;
 
       ownSel.innerHTML = `<option value="ALL">모든 담당팀 (${ownSet.size})</option>` +
-        Array.from(ownSet).sort().map(v => `<option value="${v}">Owner: ${v}</option>`).join('');
+        Array.from(ownSet).sort().map(v => `<option value="${escapeHtml(v)}">Owner: ${escapeHtml(v)}</option>`).join('');
       if (Array.from(ownSet).includes(prevOwn)) ownSel.value = prevOwn;
     }
 

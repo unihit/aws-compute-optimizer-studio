@@ -6,6 +6,7 @@ Generates:
 3. Printable Executive HTML/PDF Report (.html)
 """
 
+import html
 import io
 from datetime import datetime
 from typing import Dict, Any, List
@@ -485,6 +486,9 @@ def generate_executive_html_report(data: Dict[str, Any], krw_rate: float = 1380.
     """
     Generates a standalone, print-ready Executive HTML/PDF Report with clean styling.
     """
+    def _esc(val: Any) -> str:
+        return html.escape("" if val is None else str(val), quote=True)
+
     meta = data.get("metadata", {})
     kpis = data.get("kpis", {})
     items = data.get("items", [])
@@ -493,11 +497,12 @@ def generate_executive_html_report(data: Dict[str, Any], krw_rate: float = 1380.
     annual_usd = kpis.get("totalAnnualSavingsUsd", 0.0)
     quick_usd = kpis.get("quickWinMonthlySavingsUsd", 0.0)
     co_status = meta.get("computeOptimizerStatus", "Active")
+    co_status_esc = _esc(co_status)
     co_banner_html = ""
     if co_status.lower() != "active":
         co_banner_html = f"""
         <div style="margin-bottom:20px; padding:14px 18px; border-radius:8px; background:#fffbeb; border:1px solid #f59e0b; color:#92400e; font-size:13px;">
-            <strong>⚠️ AWS Compute Optimizer 미가입 ({co_status}) 안내:</strong>
+            <strong>⚠️ AWS Compute Optimizer 미가입 ({co_status_esc}) 안내:</strong>
             현재 계정은 Compute Optimizer가 비활성화 상태입니다. 즉시 진단 가능한 Extended Support, 미사용 EIP, 유휴 ALB/NAT GW, 노후 스냅샷 및 로그 보존주기는 정상 수집되었으며,
             AWS 콘솔에서 Compute Optimizer를 <strong>무료 Opt-In(활성화)</strong>하신 뒤 <strong>14일 후</strong> 재수집하시면 EC2/EBS/RDS/ECS/Lambda 머신러닝 라이트사이징 권고가 함께 포함됩니다.
         </div>
@@ -515,7 +520,7 @@ def generate_executive_html_report(data: Dict[str, Any], krw_rate: float = 1380.
 
     rows_html = ""
     for item in items:
-        f_norm = str(item.get("finding", "")).strip().upper().replace("_", "")
+        f_norm = str(item.get("finding", "")).strip().upper().replace("_", "").replace("-", "")
         is_opt_same = f_norm == "OPTIMIZED" or (
             item.get("currentConfig") == item.get("recommendedConfig")
             and item.get("monthlySavingsUsd", 0.0) <= 0
@@ -536,13 +541,13 @@ def generate_executive_html_report(data: Dict[str, Any], krw_rate: float = 1380.
             else "⚠️ NotOptimized" if f_norm == "NOTOPTIMIZED"
             else "✅ Optimized (적정)" if is_opt_same
             else "⏳ Extended Support" if f_norm == "EXTENDEDSUPPORT"
-            else f"🧹 {item['finding']} (유휴)" if (item["category"] == "Idle" or f_norm in ("IDLE", "UNATTACHED"))
-            else item["finding"]
+            else f"🧹 {_esc(item['finding'])} (유휴)" if (item["category"] == "Idle" or f_norm in ("IDLE", "UNATTACHED"))
+            else _esc(item["finding"])
         )
         spec_html = (
             f'<div style="margin-top:3px;"><span style="display:inline-block; background:#d1fae5; color:#065f46; border:1px solid #6ee7b7; font-size:10px; font-weight:700; padding:1px 6px; border-radius:4px; margin-right:4px;">적정 유지</span><span style="color:#059669; font-weight:700; font-size:12px;">스펙 변경 불필요 (현재 구성 최적)</span></div>'
             if is_opt_same
-            else f'<div style="margin-top:3px;"><span style="display:inline-block; background:#dc2626; color:#fff; font-size:10px; font-weight:700; padding:1px 6px; border-radius:4px; margin-right:4px;">권고</span><span style="color:#ea580c; font-weight:800; font-size:12px;">{item["recommendedConfig"]}</span></div>'
+            else f'<div style="margin-top:3px;"><span style="display:inline-block; background:#dc2626; color:#fff; font-size:10px; font-weight:700; padding:1px 6px; border-radius:4px; margin-right:4px;">권고</span><span style="color:#ea580c; font-weight:800; font-size:12px;">{_esc(item["recommendedConfig"])}</span></div>'
         )
         sav_html = (
             '<span style="color:#94a3b8;">-</span>'
@@ -557,18 +562,18 @@ def generate_executive_html_report(data: Dict[str, Any], krw_rate: float = 1380.
         )
         rows_html += f"""
         <tr>
-            <td><strong>{item['category']}</strong></td>
+            <td><strong>{_esc(item['category'])}</strong></td>
             <td>
-                <div style="font-weight:600; color:#0f172a;">{item['name']}</div>
-                <div style="font-size:11px; color:#64748b; font-family:monospace;">{item['id']} | {item['environment']} | {item['owner']}</div>
+                <div style="font-weight:600; color:#0f172a;">{_esc(item['name'])}</div>
+                <div style="font-size:11px; color:#64748b; font-family:monospace;">{_esc(item['id'])} | {_esc(item['environment'])} | {_esc(item['owner'])}</div>
             </td>
             <td style="white-space:nowrap;"><span style="display:inline-block; white-space:nowrap; padding:3px 10px; border-radius:99px; font-size:11px; font-weight:700; color:#fff; background:{badge_color};">{badge_label}</span></td>
             <td>
-                <div style="color:#475569; font-size:12px;">현재: {item['currentConfig']}</div>
+                <div style="color:#475569; font-size:12px;">현재: {_esc(item['currentConfig'])}</div>
                 {spec_html}
-                {f'<div style="margin-top:4px; padding:3px 6px; border-radius:4px; background:#fef3c7; border:1px solid #fcd34d; color:#92400e; font-size:10px; font-weight:600;">{item["compatibilityWarning"]}</div>' if item.get("compatibilityWarning") else ''}
+                {f'<div style="margin-top:4px; padding:3px 6px; border-radius:4px; background:#fef3c7; border:1px solid #fcd34d; color:#92400e; font-size:10px; font-weight:600;">{_esc(item["compatibilityWarning"])}</div>' if item.get("compatibilityWarning") else ''}
             </td>
-            <td style="font-size:12px; color:#334155;">{item['utilizationSummary']}</td>
+            <td style="font-size:12px; color:#334155;">{_esc(item['utilizationSummary'])}</td>
             <td style="text-align:right; white-space:nowrap;">
                 {sav_html}
             </td>
@@ -579,7 +584,7 @@ def generate_executive_html_report(data: Dict[str, Any], krw_rate: float = 1380.
     for cat_key, cat_obj in data.get("byCategory", {}).items():
         cat_cards += f"""
         <div style="border:1px solid #e2e8f0; border-radius:8px; padding:12px; background:#f8fafc;">
-            <div style="font-size:12px; color:#64748b; font-weight:600;">{cat_key} ({cat_obj['optimizableCount']}/{cat_obj['count']} 대상)</div>
+            <div style="font-size:12px; color:#64748b; font-weight:600;">{_esc(cat_key)} ({cat_obj['optimizableCount']}/{cat_obj['count']} 대상)</div>
             <div style="font-size:18px; font-weight:700; color:#0f172a; margin-top:4px;">${cat_obj['monthlySavingsUsd']:,.2f}<span style="font-size:12px; font-weight:400; color:#64748b;"> /월</span></div>
             <div style="font-size:11px; color:#059669;">연간 ₩{cat_obj['annualSavingsUsd']*krw_rate:,.0f} 절감</div>
         </div>
@@ -589,7 +594,7 @@ def generate_executive_html_report(data: Dict[str, Any], krw_rate: float = 1380.
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<title>AWS Compute Optimizer 비용 최적화 리포트 - {meta.get('accountId')}</title>
+<title>AWS Compute Optimizer 비용 최적화 리포트 - {_esc(meta.get('accountId'))}</title>
 <style>
     @page {{ size: A4 landscape; margin: 14mm; }}
     body {{ font-family: 'Pretendard', 'Malgun Gothic', -apple-system, sans-serif; color: #0f172a; margin: 0; padding: 32px; background: #ffffff; }}
@@ -613,9 +618,9 @@ def generate_executive_html_report(data: Dict[str, Any], krw_rate: float = 1380.
             <h1 style="margin: 6px 0 0 0; font-size: 26px;">AWS Compute Optimizer 비용 최적화 진단 리포트</h1>
         </div>
         <div style="text-align:right; font-size:12px; color:#475569;">
-            <div><strong>Account:</strong> {meta.get('accountId')} ({meta.get('accountAlias')}) | <strong>Compute Optimizer:</strong> {co_status}</div>
-            <div><strong>Region:</strong> {meta.get('region')} | <strong>기준 환율:</strong> ₩{krw_rate:,.2f}/USD ({fx_source})</div>
-            <div><strong>진단 일시:</strong> {meta.get('collectedAt', '')[:19].replace('T', ' ')} UTC</div>
+            <div><strong>Account:</strong> {_esc(meta.get('accountId'))} ({_esc(meta.get('accountAlias'))}) | <strong>Compute Optimizer:</strong> {co_status_esc}</div>
+            <div><strong>Region:</strong> {_esc(meta.get('region'))} | <strong>기준 환율:</strong> ₩{krw_rate:,.2f}/USD ({_esc(fx_source)})</div>
+            <div><strong>진단 일시:</strong> {_esc(meta.get('collectedAt', '')[:19].replace('T', ' '))} UTC</div>
         </div>
     </div>
 

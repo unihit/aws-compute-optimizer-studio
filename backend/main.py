@@ -7,6 +7,7 @@ JSON snapshot import, EC2 Graviton preference toggle, and Excel (.xlsx) / Word (
 import json
 import os
 import threading
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Dict, Any
@@ -26,10 +27,21 @@ from backend.report_generator import (
     generate_executive_html_report,
 )
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if (
+        os.getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI")
+        and CURRENT_RAW_PAYLOAD.get("metadata", {}).get("sourceMode") == "empty"
+    ):
+        threading.Thread(target=_run_startup_pod_identity_scan, daemon=True).start()
+    yield
+
+
 app = FastAPI(
     title="AWS Compute Optimizer FinOps Studio",
     description="Browser-based AWS Resource Cost Optimization & Multi-Format Report Engine",
-    version="1.4.3",
+    version="1.4.4",
+    lifespan=lifespan,
 )
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -170,15 +182,6 @@ def _run_startup_pod_identity_scan() -> None:
         )
     except Exception as exc:
         print(f"[startup-scan] Pod Identity auto-scan failed: {exc}", flush=True)
-
-
-@app.on_event("startup")
-def on_startup_auto_scan():
-    if (
-        os.getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI")
-        and CURRENT_RAW_PAYLOAD.get("metadata", {}).get("sourceMode") == "empty"
-    ):
-        threading.Thread(target=_run_startup_pod_identity_scan, daemon=True).start()
 
 
 @app.post("/api/reset-demo")

@@ -92,12 +92,25 @@ body = r"""
 
   function normalizeFinding(f) {
     if (!f) return 'Optimized';
-    const s = String(f).trim();
-    if (s.toLowerCase() === 'optimized') return 'Optimized';
-    if (s.toLowerCase() === 'overprovisioned') return 'Overprovisioned';
-    if (s.toLowerCase() === 'underprovisioned') return 'Underprovisioned';
-    if (s.toLowerCase() === 'notoptimized') return 'NotOptimized';
-    return s;
+    const key = String(f).trim().toUpperCase().replace(/[_-]/g, '');
+    if (key === 'OPTIMIZED') return 'Optimized';
+    if (key === 'OVERPROVISIONED') return 'Overprovisioned';
+    if (key === 'UNDERPROVISIONED') return 'Underprovisioned';
+    if (key === 'NOTOPTIMIZED') return 'NotOptimized';
+    if (key === 'UNAVAILABLE') return 'Unavailable';
+    if (key === 'IDLE') return 'Idle';
+    if (key === 'UNATTACHED') return 'Unattached';
+    if (key === 'EXTENDEDSUPPORT') return 'ExtendedSupport';
+    return String(f).trim() || 'Optimized';
+  }
+
+  function escapeHtml(val) {
+    return String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function isGraviton(instanceType, platformDiffs = []) {
@@ -396,6 +409,7 @@ body = r"""
         serviceTag: extractTag(tags, 'Service', 'Storage'),
         finding: findingEbs, reasonCodes: ['EBSVolumeTypeOptimization'],
         currentConfig: curStr, recommendedConfig: recStr, alternativeConfig: null,
+        isGravitonRecommendation: false,
         compatibilityWarning: ebsWarn,
         migrationEffort: 'VeryLow', performanceRisk: rec.currentPerformanceRisk || 'VeryLow',
         platformDifferences: [],
@@ -482,7 +496,7 @@ body = r"""
         owner: extractTag(tags, 'Owner', '-'),
         serviceTag: extractTag(tags, 'Service', 'Database'),
         finding, reasonCodes: reasons, currentConfig: curStr, recommendedConfig: recStr,
-        alternativeConfig: null, compatibilityWarning: rdsWarn,
+        alternativeConfig: null, isGravitonRecommendation: false, compatibilityWarning: rdsWarn,
         migrationEffort: 'Low', performanceRisk: 'Low',
         platformDifferences: (recCls.includes('g.') && !curCls.includes('g.')) ? ['GravitonDB'] : [],
         utilizationSummary: `CPU Max ${cpuMax || 0}% / FreeableMem ${memMax || 0}%`,
@@ -529,6 +543,7 @@ body = r"""
         serviceTag: extractTag(tags, 'Service', 'Container'),
         finding: findingEcs, reasonCodes: rec.findingReasonCodes || [],
         currentConfig: curStr, recommendedConfig: recStr, alternativeConfig: null,
+        isGravitonRecommendation: false,
         migrationEffort: 'VeryLow', performanceRisk: 'VeryLow',
         platformDifferences: [],
         utilizationSummary: `CPU Max ${cpuMax || 0}% / Mem Max ${memMax || 0}%`,
@@ -585,6 +600,7 @@ body = r"""
         serviceTag: extractTag(tags, 'Service', 'Serverless'),
         finding: findingLam, reasonCodes: rec.findingReasonCodes || [],
         currentConfig: curStr, recommendedConfig: recStr, alternativeConfig: null,
+        isGravitonRecommendation: false,
         migrationEffort: 'VeryLow', performanceRisk: 'VeryLow',
         platformDifferences: [],
         utilizationSummary: `Max Mem ${memMax || 0} MB / Avg Duration ${durAvg || 0} ms`,
@@ -621,7 +637,7 @@ body = r"""
         finding, reasonCodes: [finding, rtype],
         currentConfig: `${rtype} (Active Billing)`,
         recommendedConfig: 'Stop / Snapshot 후 Terminate',
-        alternativeConfig: null, migrationEffort: 'VeryLow', performanceRisk: 'VeryLow',
+        alternativeConfig: null, isGravitonRecommendation: false, migrationEffort: 'VeryLow', performanceRisk: 'VeryLow',
         platformDifferences: [],
         utilizationSummary: rec.findingDescription || '14일간 활성 트래픽/연결 없음',
         projectedSummary: '즉시 비용 100% 제거 가능',
@@ -968,7 +984,11 @@ body = r"""
       'Migration Effort', 'Performance Risk', 'Compatibility / FinOps Warning', 'Action Guidance'
     ];
     const rows = [headers.join(',')];
-    const escape = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const escape = v => {
+      let s = String(v ?? '');
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return '"' + s.replace(/"/g, '""') + '"';
+    };
     for (const i of items) {
       const mUsd = Number(i.monthlySavingsUsd || 0);
       const aUsd = Number(i.annualSavingsUsd || 0);
@@ -1036,14 +1056,14 @@ body = r"""
         fNorm === 'NOTOPTIMIZED' ? '⚠️ NotOptimized' :
         isOptSame ? '✅ Optimized (적정)' :
         fNorm === 'EXTENDEDSUPPORT' ? '⏳ Extended Support' :
-        (item.category === 'Idle' || fNorm === 'IDLE' || fNorm === 'UNATTACHED') ? `🧹 ${item.finding} (유휴)` : item.finding;
+        (item.category === 'Idle' || fNorm === 'IDLE' || fNorm === 'UNATTACHED') ? `🧹 ${escapeHtml(item.finding)} (유휴)` : escapeHtml(item.finding);
 
       const specHtml = isOptSame
         ? `<div style="margin-top:3px;"><span style="display:inline-block; background:#d1fae5; color:#065f46; border:1px solid #6ee7b7; font-size:10px; font-weight:700; padding:1px 6px; border-radius:4px; margin-right:4px;">적정 유지</span><span style="color:#059669; font-weight:700; font-size:12px;">스펙 변경 불필요 (현재 구성 최적)</span></div>`
-        : `<div style="margin-top:3px;"><span style="display:inline-block; background:#dc2626; color:#fff; font-size:10px; font-weight:700; padding:1px 6px; border-radius:4px; margin-right:4px;">권고</span><span style="color:#ea580c; font-weight:800; font-size:12px;">${item.recommendedConfig}</span></div>`;
+        : `<div style="margin-top:3px;"><span style="display:inline-block; background:#dc2626; color:#fff; font-size:10px; font-weight:700; padding:1px 6px; border-radius:4px; margin-right:4px;">권고</span><span style="color:#ea580c; font-weight:800; font-size:12px;">${escapeHtml(item.recommendedConfig)}</span></div>`;
 
       const warnHtml = item.compatibilityWarning
-        ? `<div style="margin-top:4px; padding:4px 7px; border-radius:4px; background:#fef3c7; border:1px solid #fcd34d; color:#92400e; font-size:10px; font-weight:600;">${item.compatibilityWarning}</div>`
+        ? `<div style="margin-top:4px; padding:4px 7px; border-radius:4px; background:#fef3c7; border:1px solid #fcd34d; color:#92400e; font-size:10px; font-weight:600;">${escapeHtml(item.compatibilityWarning)}</div>`
         : '';
 
       const savHtml = Number(item.monthlySavingsUsd || 0) <= 0
@@ -1052,18 +1072,18 @@ body = r"""
 
       rowsHtml += `
         <tr>
-          <td><strong>${item.category}</strong></td>
+          <td><strong>${escapeHtml(item.category)}</strong></td>
           <td>
-            <div style="font-weight:600; color:#0f172a;">${item.name}</div>
-            <div style="font-size:11px; color:#64748b; font-family:monospace;">${item.id} | ${item.region || meta.region || '-'} | ${item.environment} | ${item.owner}</div>
+            <div style="font-weight:600; color:#0f172a;">${escapeHtml(item.name)}</div>
+            <div style="font-size:11px; color:#64748b; font-family:monospace;">${escapeHtml(item.id)} | ${escapeHtml(item.region || meta.region || '-')} | ${escapeHtml(item.environment)} | ${escapeHtml(item.owner)}</div>
           </td>
           <td style="white-space:nowrap;"><span style="display:inline-block; padding:3px 10px; border-radius:99px; font-size:11px; font-weight:700; color:#fff; background:${badgeColor};">${badgeLabel}</span></td>
           <td>
-            <div style="color:#475569; font-size:12px;">현재: ${item.currentConfig}</div>
+            <div style="color:#475569; font-size:12px;">현재: ${escapeHtml(item.currentConfig)}</div>
             ${specHtml}
             ${warnHtml}
           </td>
-          <td style="font-size:12px; color:#334155;">${item.utilizationSummary}<div style="font-size:11px; color:#64748b; margin-top:2px;">${item.actionGuidance || ''}</div></td>
+          <td style="font-size:12px; color:#334155;">${escapeHtml(item.utilizationSummary)}<div style="font-size:11px; color:#64748b; margin-top:2px;">${escapeHtml(item.actionGuidance || '')}</div></td>
           <td style="text-align:right; white-space:nowrap;">${savHtml}</td>
         </tr>`;
     }
@@ -1074,7 +1094,7 @@ body = r"""
       const c = byCat[catKey];
       catCards += `
         <div style="border:1px solid #e2e8f0; border-radius:8px; padding:12px; background:#f8fafc;">
-          <div style="font-size:12px; color:#64748b; font-weight:600;">${catKey} (${c.optimizableCount}/${c.count} 대상)</div>
+          <div style="font-size:12px; color:#64748b; font-weight:600;">${escapeHtml(catKey)} (${c.optimizableCount}/${c.count} 대상)</div>
           <div style="font-size:18px; font-weight:700; color:#0f172a; margin-top:4px;">${fmtUsd(c.monthlySavingsUsd)}<span style="font-size:12px; font-weight:400; color:#64748b;"> /월</span></div>
           <div style="font-size:11px; color:#059669;">연간 ${fmtKrw(c.annualSavingsUsd)} 절감</div>
         </div>`;
@@ -1090,7 +1110,7 @@ body = r"""
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="ko">
 <head>
 <meta charset="UTF-8">
-<title>AWS Compute Optimizer 비용 최적화 리포트 - ${meta.accountId || 'AWS'}</title>
+<title>AWS Compute Optimizer 비용 최적화 리포트 - ${escapeHtml(meta.accountId || 'AWS')}</title>
 <style>
   @page { size: A4 landscape; margin: 14mm; }
   body { font-family: 'Pretendard', 'Malgun Gothic', -apple-system, sans-serif; color: #0f172a; margin: 0; padding: 32px; background: #ffffff; }
@@ -1110,9 +1130,9 @@ body = r"""
       <h1 style="margin: 6px 0 0 0; font-size: 26px;">AWS Compute Optimizer 비용 최적화 진단 리포트</h1>
     </div>
     <div style="text-align:right; font-size:12px; color:#475569;">
-      <div><strong>Account:</strong> ${meta.accountId || '-'} (${meta.accountAlias || '-'}) | <strong>Compute Optimizer:</strong> ${coStatus}</div>
-      <div><strong>Region:</strong> ${meta.region || '-'} | <strong>기준 환율:</strong> ₩${rate.toLocaleString('ko-KR')}/USD (${fxSource})</div>
-      <div><strong>진단 일시:</strong> ${String(meta.collectedAt || '').slice(0, 19).replace('T', ' ')} UTC</div>
+      <div><strong>Account:</strong> ${escapeHtml(meta.accountId || '-')} (${escapeHtml(meta.accountAlias || '-')}) | <strong>Compute Optimizer:</strong> ${escapeHtml(coStatus)}</div>
+      <div><strong>Region:</strong> ${escapeHtml(meta.region || '-')} | <strong>기준 환율:</strong> ₩${rate.toLocaleString('ko-KR')}/USD (${escapeHtml(fxSource)})</div>
+      <div><strong>진단 일시:</strong> ${escapeHtml(String(meta.collectedAt || '').slice(0, 19).replace('T', ' '))} UTC</div>
     </div>
   </div>
 

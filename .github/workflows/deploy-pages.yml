@@ -24,10 +24,38 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Build & Verify Standalone Engine (Single Source of Truth)
+      - name: Build & Verify Engine Parity (Python vs JS)
         run: |
           python3 build_engine.py
+          python3 - << 'PY'
+          import json, subprocess, sys
+          sys.path.insert(0, '.')
+          from backend import collector
+          fixture = {
+            'metadata': {'accountId': '111122223333', 'region': 'ap-northeast-2', 'sourceMode': 'cloudshell'},
+            'ec2': [{'instanceArn': 'arn:aws:ec2:ap-northeast-2:111122223333:instance/i-1', 'currentInstanceType': 'm5.large', 'finding': 'OVER_PROVISIONED', 'recommendationOptions': [{'instanceType': 'm6i.medium', 'rank': 1, 'platformDifferences': [], 'savingsOpportunity': {'estimatedMonthlySavings': {'value': 30.0}, 'savingsOpportunityPercentage': 37.5}}], 'utilizationMetrics': [{'name': 'CPU', 'value': 10}], 'tags': [{'key': 'name', 'value': 'web'}]}],
+            'ebs': [{'volumeArn': 'arn:aws:ec2:ap-northeast-2:111122223333:volume/vol-1', 'finding': 'NotOptimized', 'currentConfiguration': {'volumeType': 'gp3', 'volumeSize': 60, 'volumeBaselineIOPS': 3000, 'volumeBaselineThroughput': 125}, 'volumeRecommendationOptions': [{'configuration': {'volumeType': 'gp3', 'volumeSize': 60, 'volumeBaselineIOPS': 3000, 'volumeBaselineThroughput': 128}, 'savingsOpportunity': {'estimatedMonthlySavings': {'value': 0}, 'savingsOpportunityPercentage': 0}}], 'utilizationMetrics': [{'name': 'VolumeReadOpsPerSecond', 'value': 2400}, {'name': 'VolumeWriteOpsPerSecond', 'value': 200}, {'name': 'VolumeReadBytesPerSecond', 'value': 120*1024*1024}, {'name': 'VolumeWriteBytesPerSecond', 'value': 95*1024*1024}], 'tags': []}],
+            'idle': [{'resourceArn': 'arn:aws:ec2:ap-northeast-2:111122223333:instance/i-idle', 'resourceType': 'EC2Instance', 'finding': 'Unattached', 'savingsOpportunity': {'estimatedMonthlySavings': {'value': 25.0}, 'savingsOpportunityPercentage': 100.0}, 'tags': []}],
+            'storageLifecycleAudit': {'summary': {}, 'items': [{'id': 's3-no-lc', 'name': 'S3', 'subType': 'S3NoLifecycle', 'category': 'StorageLifecycle', 'detailItems': ['b1'], 'monthlySavingsUsd': 0, 'currentConfig': '1개', 'recommendedConfig': 'Lifecycle'}]}
+          }
+          py = collector.normalize_dataset(fixture, allow_ec2_graviton=False, exclude_optimized=False)
+          js_script = f"require('./engine.js'); const out = global.normalizeDataset({json.dumps(fixture)}, false, false); console.log(JSON.stringify(out));"
+          js = json.loads(subprocess.check_output(['node'], input=js_script, text=True, encoding='utf-8'))
+          assert py['kpis']['totalMonthlySavingsUsd'] == js['kpis']['totalMonthlySavingsUsd'], f"KPI mismatch: {py['kpis']} vs {js['kpis']}"
+          assert len(py['items']) == len(js['items']), "Item count mismatch"
+          for p_i in py['items']:
+            j_i = next(x for x in js['items'] if x['id'] == p_i['id'])
+            for k in ('finding', 'currentConfig', 'recommendedConfig', 'isGravitonRecommendation', 'monthlySavingsUsd'):
+              assert p_i.get(k) == j_i.get(k), f"Mismatch on {p_i['id']}.{k}: py={p_i.get(k)} js={j_i.get(k)}"
+          print('PARITY_CHECK_OK')
+          PY
           node -e "require('./engine.js'); const s = global.normalizeDataset(global.STUDIO_DEMO_RAW); if (!s || !s.items || s.items.length === 0) process.exit(1);"
+
+      - name: Stage static site artifacts
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          cp index.html engine.js _site/
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -35,7 +63,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: '.'
+          path: '_site'
 
       - name: Deploy to GitHub Pages
         id: deployment
