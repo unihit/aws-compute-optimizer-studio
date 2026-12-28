@@ -107,6 +107,11 @@
           <span id="themeToggleLabel">라이트 모드</span>
         </button>
 
+        <div class="inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-0.5 text-xs font-bold" role="group" aria-label="표시 통화 전환">
+          <button id="curBtnUsd" type="button" onclick="setCurrency('USD')" class="px-2.5 py-1 rounded-md cursor-pointer transition bg-blue-600 text-white shadow-xs">$ USD</button>
+          <button id="curBtnKrw" type="button" onclick="setCurrency('KRW')" class="px-2.5 py-1 rounded-md cursor-pointer transition text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white">₩ KRW</button>
+        </div>
+
         <div class="flex items-center gap-2 bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs">
           <span class="text-slate-600 dark:text-slate-400 font-medium">환율:</span>
           <input id="krwRateInput" type="number" value="1384.5" step="0.5"
@@ -258,7 +263,7 @@
           <div id="auditEipText" class="text-xs font-bold text-slate-900 dark:text-white mt-2">
             전체 EIP 0개 중 미연결 0개 감지
           </div>
-          <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">미연결 EIP당 월 $3.65 유휴 과금</div>
+          <div id="auditEipNote" class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">미연결 EIP당 월 $3.65 유휴 과금</div>
         </div>
         <div class="text-right whitespace-nowrap pl-2">
           <div id="auditEipBadge" class="text-base font-extrabold text-orange-600 dark:text-orange-400">0 / 0개</div>
@@ -305,7 +310,7 @@
       <!-- Bar Chart: Savings by Service -->
       <div class="glass-card rounded-xl p-5 lg:col-span-5 flex flex-col">
         <div class="flex items-center justify-between mb-3 gap-2">
-          <h2 class="text-sm font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">리소스 유형별 월간 절감 기회 (USD)</h2>
+          <h2 id="categoryChartTitle" class="text-sm font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">리소스 유형별 월간 절감 기회 (USD)</h2>
           <span id="categoryChartSub" class="text-[11px] text-slate-500 dark:text-slate-400 truncate">절감액 큰 순 정렬</span>
         </div>
         <div class="flex-1 min-h-[220px] relative">
@@ -887,6 +892,8 @@
       renderAll();
     }
 
+    let displayCurrency = localStorage.getItem('co_studio_currency') === 'KRW' ? 'KRW' : 'USD';
+
     function fmtUsd(val) {
       return '$' + Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
@@ -894,6 +901,33 @@
     function fmtKrw(usdVal) {
       const krw = Math.round(Number(usdVal || 0) * getKrwRate());
       return '₩' + krw.toLocaleString('ko-KR');
+    }
+
+    function fmtPrimary(usdVal) {
+      return displayCurrency === 'KRW' ? fmtKrw(usdVal) : fmtUsd(usdVal);
+    }
+
+    function fmtSecondary(usdVal) {
+      return displayCurrency === 'KRW' ? fmtUsd(usdVal) : fmtKrw(usdVal);
+    }
+
+    function updateCurrencyToggleUi() {
+      const usdBtn = document.getElementById('curBtnUsd');
+      const krwBtn = document.getElementById('curBtnKrw');
+      if (!usdBtn || !krwBtn) return;
+      const activeCls = 'px-2.5 py-1 rounded-md cursor-pointer transition bg-blue-600 text-white shadow-xs';
+      const idleCls = 'px-2.5 py-1 rounded-md cursor-pointer transition text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white';
+      usdBtn.className = displayCurrency === 'USD' ? activeCls : idleCls;
+      krwBtn.className = displayCurrency === 'KRW' ? activeCls : idleCls;
+    }
+
+    function setCurrency(cur) {
+      displayCurrency = cur === 'KRW' ? 'KRW' : 'USD';
+      try {
+        localStorage.setItem('co_studio_currency', displayCurrency);
+      } catch (e) {}
+      updateCurrencyToggleUi();
+      if (dashboardState) renderAll();
     }
 
     async function fetchDashboard() {
@@ -1005,24 +1039,25 @@
       const scanTimeStr = meta.sourceMode === 'empty' ? '진단 대기 중' : formatCollectedAt(meta.collectedAt);
       document.getElementById('accountSubtext').textContent =
         `Account: ${meta.accountId} (${meta.accountAlias}) | Region: ${meta.region} | CO 상태: ${meta.computeOptimizerStatus || 'Active'} | 마지막 진단: ${scanTimeStr}`;
+      updateCurrencyToggleUi();
       updateCategoryTabBadges();
 
-      document.getElementById('kpiMonthlyUsd').textContent = fmtUsd(kpis.totalMonthlySavingsUsd);
-      document.getElementById('kpiMonthlyKrw').textContent = `월 약 ${fmtKrw(kpis.totalMonthlySavingsUsd)} 절감 가능`;
+      document.getElementById('kpiMonthlyUsd').textContent = fmtPrimary(kpis.totalMonthlySavingsUsd);
+      document.getElementById('kpiMonthlyKrw').textContent = `월 약 ${fmtSecondary(kpis.totalMonthlySavingsUsd)} 절감 가능`;
       if (ce.lastMonthTotalUsd && ce.lastMonthTotalUsd > 0) {
         document.getElementById('kpiBillPctBadge').textContent = `청구액 대비 -${ce.savingsVsBillPercentage || 0}% 절감`;
         document.getElementById('kpiLastMonthBillSub').textContent =
-          `최근 30일 총 청구액: ${fmtUsd(ce.lastMonthTotalUsd)} (${fmtKrw(ce.lastMonthTotalUsd)})`;
+          `최근 30일 총 청구액: ${fmtPrimary(ce.lastMonthTotalUsd)} (${fmtSecondary(ce.lastMonthTotalUsd)})`;
       } else {
         document.getElementById('kpiBillPctBadge').textContent = 'Rank 1 권고 기준';
         document.getElementById('kpiLastMonthBillSub').textContent = 'Compute Optimizer + FinOps 통합 절감액';
       }
 
-      document.getElementById('kpiAnnualUsd').textContent = fmtUsd(kpis.totalAnnualSavingsUsd);
-      document.getElementById('kpiAnnualKrw').textContent = `연 약 ${fmtKrw(kpis.totalAnnualSavingsUsd)} 절감 효과`;
+      document.getElementById('kpiAnnualUsd').textContent = fmtPrimary(kpis.totalAnnualSavingsUsd);
+      document.getElementById('kpiAnnualKrw').textContent = `연 약 ${fmtSecondary(kpis.totalAnnualSavingsUsd)} 절감 효과`;
 
-      document.getElementById('kpiQuickUsd').textContent = fmtUsd(kpis.quickWinMonthlySavingsUsd) + ' / 월';
-      document.getElementById('kpiQuickSub').textContent = `연간 ${fmtKrw(kpis.quickWinMonthlySavingsUsd * 12)} 즉시 절감 (Low Effort)`;
+      document.getElementById('kpiQuickUsd').textContent = fmtPrimary(kpis.quickWinMonthlySavingsUsd) + ' / 월';
+      document.getElementById('kpiQuickSub').textContent = `연간 ${fmtPrimary(kpis.quickWinMonthlySavingsUsd * 12)} (${fmtSecondary(kpis.quickWinMonthlySavingsUsd * 12)}) 즉시 절감 (Low Effort)`;
 
       document.getElementById('kpiOptCount').textContent = kpis.optimizableResourcesCount || 0;
       document.getElementById('kpiTotalCount').textContent = kpis.totalResourcesAnalyzed || 0;
@@ -1044,13 +1079,15 @@
       const extCount = kpis.extendedSupportCount || 0;
       const extUsd = kpis.extendedSupportMonthlyUsd || 0;
       document.getElementById('auditExtText').textContent = `EKS / RDS Extended Support 대상 ${extCount}건 감지`;
-      document.getElementById('auditExtUsd').innerHTML = `${fmtUsd(extUsd)}<span class="text-[10px] font-normal text-slate-400">/월</span>`;
-      document.getElementById('auditExtKrw').textContent = `${fmtKrw(extUsd)}/월 · 연 ${fmtKrw(extUsd * 12)}`;
+      document.getElementById('auditExtUsd').innerHTML = `${fmtPrimary(extUsd)}<span class="text-[10px] font-normal text-slate-400">/월</span>`;
+      document.getElementById('auditExtKrw').textContent = `${fmtSecondary(extUsd)}/월 · 연 ${fmtPrimary(extUsd * 12)}`;
 
       const totEip = kpis.totalEipCount || 0;
       const unEip = kpis.unattachedEipCount || 0;
       document.getElementById('auditEipText').textContent = `전체 EIP ${totEip}개 중 미사용 ${unEip}개 감지`;
       document.getElementById('auditEipBadge').textContent = `${unEip} / ${totEip}개`;
+      const eipNoteEl = document.getElementById('auditEipNote');
+      if (eipNoteEl) eipNoteEl.textContent = `미연결 EIP당 월 ${fmtPrimary(3.65)} 유휴 과금`;
 
       const totAlb = kpis.totalAlbCount || 0;
       const idleAlb = kpis.idleOrNoTargetAlbCount || 0;
@@ -1064,8 +1101,8 @@
       const s3Cnt = kpis.s3NoLifecycleBucketCount || 0;
       const stgUsd = kpis.storageLifecycleMonthlyUsd || 0;
       document.getElementById('auditStgText').textContent = `90일+ 스냅샷 ${snapCnt}개 · 로그 ${logCnt}개 · S3 ${s3Cnt}개`;
-      document.getElementById('auditStgUsd').innerHTML = `${fmtUsd(stgUsd)}<span class="text-[10px] font-normal text-slate-400">/월</span>`;
-      document.getElementById('auditStgKrw').textContent = `${fmtKrw(stgUsd)}/월 절감`;
+      document.getElementById('auditStgUsd').innerHTML = `${fmtPrimary(stgUsd)}<span class="text-[10px] font-normal text-slate-400">/월</span>`;
+      document.getElementById('auditStgKrw').textContent = `${fmtSecondary(stgUsd)}/월 절감`;
 
       populateDynamicFilters();
       renderCharts();
@@ -1088,7 +1125,16 @@
         if (optDiff !== 0) return optDiff;
         return (byCat[b].count || 0) - (byCat[a].count || 0);
       });
-      const monthlyData = labels.map(k => byCat[k].monthlySavingsUsd || 0);
+      const isKrw = displayCurrency === 'KRW';
+      const rate = getKrwRate();
+      const chartTitleEl = document.getElementById('categoryChartTitle');
+      if (chartTitleEl) {
+        chartTitleEl.textContent = isKrw ? '리소스 유형별 월간 절감 기회 (KRW)' : '리소스 유형별 월간 절감 기회 (USD)';
+      }
+      const monthlyData = labels.map(k => {
+        const usd = byCat[k].monthlySavingsUsd || 0;
+        return isKrw ? Math.round(usd * rate) : usd;
+      });
 
       const subEl = document.getElementById('categoryChartSub');
       if (subEl) {
@@ -1115,7 +1161,7 @@
         data: {
           labels,
           datasets: [{
-            label: '월간 예상 절감액 ($ USD)',
+            label: isKrw ? '월간 예상 절감액 (₩ KRW)' : '월간 예상 절감액 ($ USD)',
             data: monthlyData,
             backgroundColor: barColors,
             borderRadius: 6
@@ -1125,13 +1171,27 @@
           responsive: true,
           maintainAspectRatio: false,
           plugins: {
-            legend: { display: false }
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => isKrw
+                  ? `월간 예상 절감액: ₩${Number(ctx.raw || 0).toLocaleString('ko-KR')}`
+                  : `월간 예상 절감액: ${fmtUsd(ctx.raw)}`
+              }
+            }
           },
           scales: {
             y: {
               beginAtZero: true,
               grid: { color: gridColor },
-              ticks: { color: subTickColor, callback: v => '$' + v }
+              ticks: {
+                color: subTickColor,
+                callback: v => {
+                  if (!isKrw) return '$' + v;
+                  if (v >= 10000) return '₩' + (v / 10000).toLocaleString('ko-KR', { maximumFractionDigits: 1 }) + '만';
+                  return '₩' + Number(v).toLocaleString('ko-KR');
+                }
+              }
             },
             x: {
               grid: { display: false },
@@ -1196,14 +1256,14 @@
         <div onclick="jumpToSavings()" class="p-3 rounded-lg bg-slate-100/80 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/50 cursor-pointer transition">
           <div class="flex items-center justify-between font-bold text-emerald-600 dark:text-emerald-400">
             <span>1단계: Quick Wins (무중단/저위험 즉시 조치)</span>
-            <span>${fmtUsd(qwSum)} / 월 (${qw.length}건)</span>
+            <span>${fmtPrimary(qwSum)} / 월 (${qw.length}건)</span>
           </div>
           <p class="text-slate-600 dark:text-slate-400 mt-1">유휴 리소스(Idle) 정리, EBS gp2→gp3 전환, 동일 아키텍처 리사이징</p>
         </div>
         <div onclick="jumpToSavings()" class="p-3 rounded-lg bg-slate-100/80 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 hover:border-blue-500/50 cursor-pointer transition">
           <div class="flex items-center justify-between font-bold text-blue-600 dark:text-blue-400">
             <span>2단계: Graviton(ARM64) & 모더나이제이션</span>
-            <span>${fmtUsd(archSum)} / 월 (${arch.length}건)</span>
+            <span>${fmtPrimary(archSum)} / 월 (${arch.length}건)</span>
           </div>
           <p class="text-slate-600 dark:text-slate-400 mt-1">m7g / r7g / db.r6g 등 Graviton 전환 및 EKS/RDS 최신 버전 업데이트</p>
         </div>
@@ -1352,7 +1412,7 @@
           rangeEl.textContent = '검색 조건에 일치하는 리소스 0개';
         } else {
           const endIdx = Math.min(startIdx + pageSize, totalFiltered);
-          rangeEl.innerHTML = `총 <strong>${totalFiltered}</strong>개 중 <strong>${startIdx + 1}–${endIdx}</strong>번째 표시 <span class="ml-2 text-orange-600 dark:text-orange-400 font-bold">(필터 합계: 월 ${fmtUsd(filteredMonthlyUsd)} · ${fmtKrw(filteredMonthlyUsd)})</span>`;
+          rangeEl.innerHTML = `총 <strong>${totalFiltered}</strong>개 중 <strong>${startIdx + 1}–${endIdx}</strong>번째 표시 <span class="ml-2 text-orange-600 dark:text-orange-400 font-bold">(필터 합계: 월 ${fmtPrimary(filteredMonthlyUsd)} · ${fmtSecondary(filteredMonthlyUsd)})</span>`;
         }
       }
       const pageNumEl = document.getElementById('pageNumIndicator');
@@ -1445,12 +1505,12 @@
             <td class="py-3.5 px-4 text-right whitespace-nowrap">
               ${monthly > 0 ? `
                 <div class="flex items-center justify-end gap-1.5">
-                  <span class="text-sm font-extrabold text-orange-600 dark:text-orange-400">${fmtUsd(monthly)}<span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">/월</span></span>
+                  <span class="text-sm font-extrabold text-orange-600 dark:text-orange-400">${fmtPrimary(monthly)}<span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">/월</span></span>
                   <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-extrabold bg-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/40">-${item.savingsPercentage}%</span>
                 </div>
-                <div class="text-[11px] text-slate-600 dark:text-slate-300 font-semibold mt-1">${fmtKrw(monthly)}/월 · 연 ${fmtKrw(annual)}</div>
+                <div class="text-[11px] text-slate-600 dark:text-slate-300 font-semibold mt-1">${fmtSecondary(monthly)}/월 · 연 ${fmtPrimary(annual)}</div>
               ` : (item.serviceTag === 'IdleNATGW' && fNorm === 'NOTOPTIMIZED') ? `
-                <div class="text-xs font-bold text-amber-600 dark:text-amber-400">$0.059 / GB 절감</div>
+                <div class="text-xs font-bold text-amber-600 dark:text-amber-400">${fmtPrimary(0.059)} / GB 절감</div>
                 <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">S3 트래픽 비례 과금 우회</div>
               ` : `<span class="text-slate-400">-</span>`}
             </td>
