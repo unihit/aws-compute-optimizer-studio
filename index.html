@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko" class="dark">
+<html lang="ko">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -103,7 +103,7 @@
           title="라이트 모드 / 다크 모드 전환"
           aria-label="라이트 모드 / 다크 모드 전환"
           class="w-9 h-9 flex items-center justify-center rounded-lg text-sm bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer transition shrink-0">
-          <span id="themeToggleIcon">☀️</span>
+          <span id="themeToggleIcon">🌙</span>
         </button>
 
         <div class="h-9 inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-0.5 text-xs font-bold whitespace-nowrap" role="group" aria-label="표시 통화 전환">
@@ -1052,7 +1052,7 @@
 
     // Theme management (Light / Dark Mode)
     function initTheme() {
-      const saved = localStorage.getItem('co_studio_theme') || 'dark';
+      const saved = localStorage.getItem('co_studio_theme') || 'light';
       applyTheme(saved);
     }
 
