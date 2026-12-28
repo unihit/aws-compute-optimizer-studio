@@ -11,6 +11,8 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+_site/
+.firebase/
 
 # Sensitive AWS Customer Snapshots & Local Caches (보안 및 계정 정보 보호)
 backend/.last_snapshot.json
