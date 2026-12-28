@@ -2130,7 +2130,7 @@ try:
         healthy_cnt = 0
         for tg in tgs:
             th = elbv2.describe_target_health(TargetGroupArn=tg["TargetGroupArn"]).get("TargetHealthDescriptions", [])
-            healthy_cnt += len(th)
+            healthy_cnt += sum(1 for t in th if (t.get("TargetHealth") or {{}}).get("State") == "healthy")
         if len(tgs) == 0 or healthy_cnt == 0:
             idle_alb += 1
             net_items.append({{
@@ -2195,17 +2195,21 @@ try:
 except Exception:
     pass
 
-# 3. Storage & Log Lifecycle Audit (90d+ EBS/RDS Snapshots, Never-Expire CloudWatch Logs, S3 No Lifecycle)
-print("⏳ [4/6] 노후 EBS 스냅샷(90일+) 및 CloudWatch Logs 보관 주기 점검 중...", flush=True)
+# 3. Storage & Log Lifecycle Audit (90d+ EBS Snapshots, Never-Expire CloudWatch Logs, S3 No Lifecycle)
+print("⏳ [4/6] 노후 EBS 스냅샷(90일+), CloudWatch Logs 보관 주기 및 S3 수명주기 점검 중...", flush=True)
 stg_items = []
 aged_ebs_cnt, aged_ebs_gb = 0, 0
+aged_snap_details = []
 try:
     for snap in ec2.describe_snapshots(OwnerIds=["self"]).get("Snapshots", []):
         st = snap.get("StartTime")
         if st and (now_utc - st).days >= 90:
             aged_ebs_cnt += 1
-            aged_ebs_gb += int(snap.get("VolumeSize", 0))
+            sz = int(snap.get("VolumeSize", 0))
+            aged_ebs_gb += sz
+            aged_snap_details.append((sz, f"{{snap.get('SnapshotId', '')}} ({{sz}} GB, {{(now_utc - st).days}}일 경과)"))
     if aged_ebs_cnt > 0:
+        aged_snap_details.sort(key=lambda x: x[0], reverse=True)
         sav = round(aged_ebs_gb * rp["ebs_snap"], 2)
         stg_items.append({{
             "resourceId": f"ebs-snapshots-90d+ ({{aged_ebs_cnt}}개)",
@@ -2214,19 +2218,35 @@ try:
             "currentConfig": f"EBS Snapshot {{aged_ebs_cnt}}개 (총 {{aged_ebs_gb}} GB)",
             "recommendedConfig": "불필요 스냅샷 삭제 및 DLM 수명주기 적용",
             "utilizationDetail": f"생성 후 90일 이상 경과된 장기 방치 스냅샷 ({{rp['label']}} 단가 ${{rp['ebs_snap']}}/GB-월)",
-            "monthlySavingsUsd": sav, "savingsPercentage": 100.0, "environment": "-", "owner": "-"
+            "monthlySavingsUsd": sav, "savingsPercentage": 100.0, "environment": "-", "owner": "-",
+            "detailItems": [d[1] for d in aged_snap_details[:10]]
         }})
 except Exception:
     pass
 
 never_log_cnt, never_log_gb = 0, 0.0
+never_log_details = []
 try:
     logs_client = session.client("logs", region_name=region, config=cfg)
-    for lg in logs_client.describe_log_groups(limit=50).get("logGroups", []):
-        if "retentionInDays" not in lg:
-            never_log_cnt += 1
-            never_log_gb += float(lg.get("storedBytes", 0)) / (1024**3)
+    log_token = None
+    seen_logs = 0
+    while True:
+        lg_kwargs = {{"limit": 50}}
+        if log_token:
+            lg_kwargs["nextToken"] = log_token
+        lg_resp = logs_client.describe_log_groups(**lg_kwargs)
+        for lg in lg_resp.get("logGroups", []):
+            seen_logs += 1
+            if "retentionInDays" not in lg:
+                never_log_cnt += 1
+                gb_val = float(lg.get("storedBytes", 0)) / (1024**3)
+                never_log_gb += gb_val
+                never_log_details.append((gb_val, f"{{lg.get('logGroupName', '')}} ({{gb_val:.3f}} GB)"))
+        log_token = lg_resp.get("nextToken")
+        if not log_token or seen_logs >= 500:
+            break
     if never_log_cnt > 0:
+        never_log_details.sort(key=lambda x: x[0], reverse=True)
         never_log_gb = round(never_log_gb, 2)
         sav = round(max(never_log_gb * rp["cw_log"], 5.0), 2)
         stg_items.append({{
@@ -2236,7 +2256,41 @@ try:
             "currentConfig": f"Retention 미설정 ({{never_log_cnt}}개 그룹 · {{never_log_gb}} GB)",
             "recommendedConfig": "보관 주기 14일~30일 설정",
             "utilizationDetail": f"만료 기간 없이 영구 누적 과금 중인 로그 그룹 ({{rp['label']}} 단가 ${{rp['cw_log']}}/GB-월)",
-            "monthlySavingsUsd": sav, "savingsPercentage": 80.0, "environment": "-", "owner": "-"
+            "monthlySavingsUsd": sav, "savingsPercentage": 80.0, "environment": "-", "owner": "-",
+            "detailItems": [d[1] for d in never_log_details[:10]]
+        }})
+except Exception:
+    pass
+
+s3_no_lc_cnt = 0
+s3_no_lc_names = []
+try:
+    s3_client = session.client("s3", region_name=region, config=cfg)
+    for b in s3_client.list_buckets().get("Buckets", []):
+        bname = b.get("Name", "")
+        if not bname:
+            continue
+        try:
+            s3_client.get_bucket_lifecycle_configuration(Bucket=bname)
+        except Exception as s3_err:
+            err_code = ""
+            if hasattr(s3_err, "response"):
+                err_code = str(s3_err.response.get("Error", {{}}).get("Code", ""))
+            if err_code == "NoSuchLifecycleConfiguration":
+                s3_no_lc_cnt += 1
+                s3_no_lc_names.append(bname)
+    if s3_no_lc_cnt > 0:
+        s3_no_lc_names.sort()
+        stg_items.append({{
+            "resourceId": f"s3-no-lifecycle ({{s3_no_lc_cnt}}개)",
+            "resourceName": f"S3 Lifecycle 미설정 버킷 {{s3_no_lc_cnt}}개",
+            "subType": "S3NoLifecycle", "finding": "NotOptimized",
+            "currentConfig": f"수명주기 정책 미설정 버킷 {{s3_no_lc_cnt}}개",
+            "recommendedConfig": "Intelligent-Tiering 또는 Glacier 전환 규칙 설정",
+            "utilizationDetail": f"S3 수명주기(Lifecycle) 미설정 버킷 {{s3_no_lc_cnt}}개 감지",
+            "monthlySavingsUsd": 0.0, "savingsPercentage": 0.0, "environment": "-", "owner": "-",
+            "actionGuidance": "불필요한 과거 객체/멀티파트 업로드 자동 만료 및 스토리지 클래스 전환 정책 적용",
+            "detailItems": s3_no_lc_names[:10]
         }})
 except Exception:
     pass
@@ -2324,7 +2378,7 @@ snapshot = {{
             "agedRdsSnapshotTotalGb": 0,
             "neverExpireLogGroupCount": never_log_cnt,
             "neverExpireLogTotalGb": never_log_gb,
-            "s3NoLifecycleBucketCount": 0
+            "s3NoLifecycleBucketCount": s3_no_lc_cnt
         }},
         "items": stg_items
     }}
