@@ -340,38 +340,40 @@ body = r"""
       const rBytes = extractMetric(metricsEbs, 'VolumeReadBytes');
       const wBytes = extractMetric(metricsEbs, 'VolumeWriteBytes');
 
-      const totalOps = Math.round(((Number(rOps) || 0) + (Number(wOps) || 0)) * 10) / 10;
-      const iopsPct = curIops > 0 ? Math.round((totalOps / curIops) * 1000) / 10 : null;
+      const rOpsVal = Math.round((Number(rOps) || 0) * 10) / 10;
+      const wOpsVal = Math.round((Number(wOps) || 0) * 10) / 10;
+      const peakOps = Math.max(rOpsVal, wOpsVal);
+      const iopsPct = curIops > 0 ? Math.round((peakOps / curIops) * 1000) / 10 : null;
 
       const hasTp = (rBytes !== null && rBytes !== undefined) || (wBytes !== null && wBytes !== undefined);
       const rMb = hasTp ? Math.round(((Number(rBytes) || 0) / (1024 * 1024)) * 10) / 10 : null;
       const wMb = hasTp ? Math.round(((Number(wBytes) || 0) / (1024 * 1024)) * 10) / 10 : null;
-      const totalTp = hasTp ? Math.round(((rMb || 0) + (wMb || 0)) * 10) / 10 : null;
-      const tpPct = (hasTp && curTp > 0) ? Math.round((totalTp / curTp) * 1000) / 10 : null;
+      const peakTp = hasTp ? Math.max(rMb || 0, wMb || 0) : null;
+      const tpPct = (hasTp && curTp > 0) ? Math.round((peakTp / curTp) * 1000) / 10 : null;
 
       const utilParts = [
         iopsPct !== null
-          ? `IOPS: ${totalOps.toLocaleString()} / ${curIops.toLocaleString()} (${iopsPct}%)`
-          : `Read ${rOps || 0} IOPS / Write ${wOps || 0} IOPS`
+          ? `IOPS 피크: R ${rOpsVal.toLocaleString()} / W ${wOpsVal.toLocaleString()} (최대 ${peakOps.toLocaleString()} / ${curIops.toLocaleString()}, ${iopsPct}%)`
+          : `Read ${rOpsVal} IOPS / Write ${wOpsVal} IOPS`
       ];
       if (hasTp) {
         utilParts.push(
           tpPct !== null
-            ? `Throughput: ${totalTp.toLocaleString()} / ${curTp.toLocaleString()} MB/s (${tpPct}%)`
-            : `Throughput: Read ${rMb} / Write ${wMb} MB/s`
+            ? `Throughput 피크: R ${rMb.toLocaleString()} / W ${wMb.toLocaleString()} MB/s (최대 ${peakTp.toLocaleString()} / ${curTp.toLocaleString()}, ${tpPct}%)`
+            : `Throughput 피크: R ${rMb} / W ${wMb} MB/s`
         );
       }
       const utilSummary = utilParts.join(' · ');
 
       const ebsMetrics = {
-        readOps: Math.round((Number(rOps) || 0) * 10) / 10,
-        writeOps: Math.round((Number(wOps) || 0) * 10) / 10,
-        totalOps,
+        readOps: rOpsVal,
+        writeOps: wOpsVal,
+        peakOps,
         baselineIops: curIops,
         iopsPct,
         readThroughputMBs: rMb,
         writeThroughputMBs: wMb,
-        totalThroughputMBs: totalTp,
+        peakThroughputMBs: peakTp,
         baselineThroughputMBs: curTp,
         throughputPct: tpPct,
         hasThroughput: hasTp

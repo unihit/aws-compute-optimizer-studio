@@ -626,35 +626,39 @@ def normalize_dataset(
         r_bytes = _extract_metric(metrics_ebs, "VolumeReadBytes")
         w_bytes = _extract_metric(metrics_ebs, "VolumeWriteBytes")
 
-        total_ops = round((r_ops or 0.0) + (w_ops or 0.0), 1)
-        iops_pct = round(total_ops / cur_iops * 100, 1) if cur_iops > 0 else None
+        r_ops_val = round(r_ops or 0.0, 1)
+        w_ops_val = round(w_ops or 0.0, 1)
+        peak_ops = max(r_ops_val, w_ops_val)
+        iops_pct = round(peak_ops / cur_iops * 100, 1) if cur_iops > 0 else None
 
         has_tp = (r_bytes is not None) or (w_bytes is not None)
         r_mb = round((r_bytes or 0.0) / (1024 * 1024), 1) if has_tp else None
         w_mb = round((w_bytes or 0.0) / (1024 * 1024), 1) if has_tp else None
-        total_tp = round((r_mb or 0.0) + (w_mb or 0.0), 1) if has_tp else None
-        tp_pct = round(total_tp / cur_tp * 100, 1) if (has_tp and cur_tp > 0) else None
+        peak_tp = max(r_mb or 0.0, w_mb or 0.0) if has_tp else None
+        tp_pct = round(peak_tp / cur_tp * 100, 1) if (has_tp and cur_tp > 0) else None
 
         util_parts = [
-            f"IOPS: {total_ops:,.1f} / {cur_iops:,} ({iops_pct}%)" if iops_pct is not None
-            else f"Read {r_ops or 0} IOPS / Write {w_ops or 0} IOPS"
+            f"IOPS 피크: R {r_ops_val:,.1f} / W {w_ops_val:,.1f} (최대 {peak_ops:,.1f} / {cur_iops:,}, {iops_pct}%)"
+            if iops_pct is not None
+            else f"Read {r_ops_val} IOPS / Write {w_ops_val} IOPS"
         ]
         if has_tp:
             util_parts.append(
-                f"Throughput: {total_tp:,.1f} / {cur_tp:,} MB/s ({tp_pct}%)" if tp_pct is not None
-                else f"Throughput: Read {r_mb} / Write {w_mb} MB/s"
+                f"Throughput 피크: R {r_mb:,.1f} / W {w_mb:,.1f} MB/s (최대 {peak_tp:,.1f} / {cur_tp:,}, {tp_pct}%)"
+                if tp_pct is not None
+                else f"Throughput 피크: R {r_mb} / W {w_mb} MB/s"
             )
         util_summary = " · ".join(util_parts)
 
         ebs_metrics = {
-            "readOps": round(r_ops or 0.0, 1),
-            "writeOps": round(w_ops or 0.0, 1),
-            "totalOps": total_ops,
+            "readOps": r_ops_val,
+            "writeOps": w_ops_val,
+            "peakOps": peak_ops,
             "baselineIops": cur_iops,
             "iopsPct": iops_pct,
             "readThroughputMBs": r_mb,
             "writeThroughputMBs": w_mb,
-            "totalThroughputMBs": total_tp,
+            "peakThroughputMBs": peak_tp,
             "baselineThroughputMBs": cur_tp,
             "throughputPct": tp_pct,
             "hasThroughput": has_tp,
