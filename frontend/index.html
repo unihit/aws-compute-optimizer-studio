@@ -694,6 +694,24 @@
     </div>
   </div>
 
+  <!-- Item Detail Slide-Over Drawer (Option A) -->
+  <div id="itemDetailDrawer" class="fixed inset-0 z-50 hidden">
+    <div onclick="closeItemDetailDrawer()" class="absolute inset-0 bg-black/50 backdrop-blur-[1px]"></div>
+    <aside class="absolute right-0 top-0 h-full w-full max-w-lg bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3 shrink-0">
+        <div class="min-w-0">
+          <div id="drawerBadges" class="flex items-center gap-2 flex-wrap mb-1.5"></div>
+          <h3 id="drawerTitle" class="text-base font-extrabold text-slate-900 dark:text-white break-words"></h3>
+          <p id="drawerId" class="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 break-all"></p>
+        </div>
+        <button type="button" onclick="closeItemDetailDrawer()"
+          aria-label="상세 패널 닫기"
+          class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0 transition">✕</button>
+      </div>
+      <div id="drawerBody" class="flex-1 overflow-y-auto p-6 space-y-4 text-xs"></div>
+    </aside>
+  </div>
+
   <script>
     let dashboardState = null;
     let selectedCategory = 'ALL';
@@ -703,6 +721,118 @@
     let sortDir = 'desc';
     let autoScanPollTimer = null;
     let autoScanAttempts = 0;
+    let lastPagedItems = [];
+
+    function openItemDetailDrawer(idx) {
+      const item = lastPagedItems[idx];
+      if (!item) return;
+      const drawer = document.getElementById('itemDetailDrawer');
+      const badgesEl = document.getElementById('drawerBadges');
+      const titleEl = document.getElementById('drawerTitle');
+      const idEl = document.getElementById('drawerId');
+      const bodyEl = document.getElementById('drawerBody');
+      if (!drawer || !bodyEl) return;
+
+      const fNorm = String(item.finding || '').trim().toUpperCase().replace(/[_-]/g, '');
+      const monthly = item.monthlySavingsUsd || 0;
+      const annual = item.annualSavingsUsd || 0;
+      const isOptimizedOrSame = fNorm === 'OPTIMIZED' || (item.currentConfig === item.recommendedConfig && monthly <= 0 && fNorm !== 'UNDERPROVISIONED');
+      const itemReg = item.region || dashboardState?.metadata?.region || 'ap-northeast-2';
+      const details = Array.isArray(item.detailItems) ? item.detailItems : [];
+      const isTip = String(item.compatibilityWarning || '').trim().startsWith('💡');
+
+      badgesEl.innerHTML = `
+        <span class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200">${escapeHtml(item.category)}</span>
+        ${getFindingBadge(item.finding, item.category)}
+      `;
+      titleEl.textContent = item.name || item.id || '-';
+      idEl.textContent = item.id || '-';
+
+      bodyEl.innerHTML = `
+        <div class="flex flex-wrap gap-1.5">
+          <span class="text-[11px] px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 font-mono font-semibold">${escapeHtml(itemReg)}</span>
+          <span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">Env: ${escapeHtml(item.environment)}</span>
+          <span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">Owner: ${escapeHtml(item.owner)}</span>
+          <span class="text-[11px] px-2 py-0.5 rounded-md ${
+            item.migrationEffort === 'VeryLow' || item.migrationEffort === 'Low'
+              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+          } font-semibold">난이도: ${escapeHtml(item.migrationEffort)}</span>
+        </div>
+
+        <div class="rounded-xl p-4 bg-gradient-to-br from-orange-500/10 to-amber-500/5 border border-orange-500/25 flex items-center justify-between gap-3">
+          <div>
+            <div class="text-[11px] font-semibold text-slate-600 dark:text-slate-400">예상 절감 효과</div>
+            ${monthly > 0 ? `
+              <div class="flex items-baseline gap-2 mt-1">
+                <span class="text-xl font-extrabold text-orange-600 dark:text-orange-400">${fmtPrimary(monthly)}<span class="text-xs font-medium text-slate-500 dark:text-slate-400">/월</span></span>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/40">-${item.savingsPercentage}%</span>
+              </div>
+              <div class="text-[11px] text-slate-600 dark:text-slate-300 font-medium mt-1">${fmtSecondary(monthly)}/월 · 연 ${fmtPrimary(annual)} (${fmtSecondary(annual)})</div>
+            ` : (item.serviceTag === 'IdleNATGW' && fNorm === 'NOTOPTIMIZED') ? `
+              <div class="text-sm font-bold text-amber-600 dark:text-amber-400 mt-1">${fmtPrimary(0.059)} / GB 절감 (S3 트래픽 우회)</div>
+            ` : `<div class="text-sm font-bold text-slate-500 mt-1">별도 절감 금액 산정 없음</div>`}
+          </div>
+        </div>
+
+        <div class="rounded-xl p-4 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">스펙 비교 (Rank 1)</div>
+          <div class="text-slate-600 dark:text-slate-400">현재: <span class="font-mono font-semibold text-slate-900 dark:text-white">${escapeHtml(item.currentConfig)}</span></div>
+          ${isOptimizedOrSame ? `
+            <div class="flex items-center gap-2 pt-0.5">
+              <span class="px-2 py-0.5 rounded text-[10px] font-extrabold bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40">적정 유지</span>
+              <span class="font-semibold text-emerald-700 dark:text-emerald-400">스펙 변경 불필요</span>
+            </div>
+          ` : `
+            <div class="flex items-center gap-2 flex-wrap pt-0.5">
+              <span class="px-2 py-0.5 rounded text-[10px] font-extrabold bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/40">권고</span>
+              <span class="font-mono font-extrabold text-orange-600 dark:text-orange-400">${escapeHtml(item.recommendedConfig)}</span>
+            </div>
+            ${item.alternativeConfig ? `<div class="text-[11px] text-slate-500 dark:text-slate-400">x86 대안(Rank 2): <span class="font-mono font-semibold text-slate-700 dark:text-slate-300">${escapeHtml(item.alternativeConfig)}</span></div>` : ''}
+          `}
+        </div>
+
+        <div class="rounded-xl p-4 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1.5">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">최근 14일 피크 사용률 / 근거</div>
+          <div class="text-slate-800 dark:text-slate-200 font-semibold leading-relaxed">${escapeHtml(item.utilizationSummary)}</div>
+          ${item.projectedSummary ? `<div class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(item.projectedSummary)}</div>` : ''}
+        </div>
+
+        <div class="rounded-xl p-4 bg-blue-500/5 border border-blue-500/25 space-y-1.5">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">🛠️ 실행 가이드</div>
+          <p class="text-sm text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-line">${escapeHtml(item.actionGuidance)}</p>
+        </div>
+
+        ${item.compatibilityWarning ? `
+          <div class="rounded-xl p-4 ${isTip ? 'bg-indigo-500/10 border-indigo-500/30 text-indigo-900 dark:text-indigo-200' : 'bg-amber-500/15 border-amber-500/40 text-amber-900 dark:text-amber-200'} border space-y-1.5">
+            <div class="text-[11px] font-extrabold uppercase tracking-wider">${isTip ? '💡 비용 절감 대안 팁' : '⚠️ 아키텍처 / 운영 주의사항'}</div>
+            <p class="text-xs leading-relaxed">${escapeHtml(item.compatibilityWarning)}</p>
+          </div>
+        ` : ''}
+
+        ${details.length > 0 ? `
+          <div class="rounded-xl p-4 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">📋 상위 대상 목록 (${details.length}건)</div>
+            <ul class="space-y-1 text-[11px] font-mono text-slate-700 dark:text-slate-300 list-disc pl-4 break-all">
+              ${details.map(d => `<li>${escapeHtml(d)}</li>`).join('')}
+            </ul>
+          </div>
+        ` : ''}
+      `;
+
+      drawer.classList.remove('hidden');
+      document.body.classList.add('overflow-hidden');
+    }
+
+    function closeItemDetailDrawer() {
+      const drawer = document.getElementById('itemDetailDrawer');
+      if (drawer) drawer.classList.add('hidden');
+      document.body.classList.remove('overflow-hidden');
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeItemDetailDrawer();
+    });
 
     function escapeHtml(val) {
       return String(val ?? '')
@@ -1439,7 +1569,8 @@
         return;
       }
 
-      tbody.innerHTML = pagedItems.map(item => {
+      lastPagedItems = pagedItems;
+      tbody.innerHTML = pagedItems.map((item, idx) => {
         const monthly = item.monthlySavingsUsd || 0;
         const annual = item.annualSavingsUsd || 0;
         const fNorm = String(item.finding || '').trim().toUpperCase().replace(/[_-]/g, '');
@@ -1525,13 +1656,18 @@
                 <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">S3 트래픽 비례 과금 우회</div>
               ` : `<span class="text-slate-400">-</span>`}
             </td>
-            <td class="py-3.5 px-4 text-slate-700 dark:text-slate-300 max-w-xs leading-relaxed">
-              <div>${safeGuide}</div>
-              ${item.compatibilityWarning ? `
-                <div class="mt-1.5 p-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300 font-medium leading-snug">
-                  ${safeWarn}
-                </div>
-              ` : ''}
+            <td class="py-3.5 px-4 text-slate-700 dark:text-slate-300 max-w-[260px] min-w-[220px] align-middle">
+              <div class="leading-snug text-xs text-slate-700 dark:text-slate-200" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${safeGuide}</div>
+              <div class="flex items-center flex-wrap gap-1.5 mt-2">
+                ${item.compatibilityWarning ? (String(item.compatibilityWarning).trim().startsWith('💡')
+                  ? `<button type="button" onclick="openItemDetailDrawer(${idx})" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 cursor-pointer transition whitespace-nowrap">💡 대안 팁</button>`
+                  : `<button type="button" onclick="openItemDetailDrawer(${idx})" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-500/35 cursor-pointer transition whitespace-nowrap">⚠️ 주의사항</button>`
+                ) : ''}
+                <button type="button" onclick="openItemDetailDrawer(${idx})"
+                  class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 hover:bg-blue-600 hover:text-white dark:bg-slate-800 dark:hover:bg-blue-600 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer transition whitespace-nowrap">
+                  상세 보기 →
+                </button>
+              </div>
             </td>
           </tr>
         `;
