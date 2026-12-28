@@ -91,7 +91,7 @@
               🔄 재진단
             </button>
           </div>
-          <p id="accountSubtext" class="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap truncate max-w-[600px]">
+          <p id="accountSubtext" class="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
             Account: - | Region: ap-northeast-2 | Read-Only 안전 진단
           </p>
         </div>
@@ -101,9 +101,9 @@
       <div class="flex items-center gap-2 flex-nowrap shrink-0">
         <button id="themeToggleBtn" onclick="toggleTheme()"
           title="라이트 모드 / 다크 모드 전환"
-          class="h-9 flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer transition whitespace-nowrap">
+          aria-label="라이트 모드 / 다크 모드 전환"
+          class="w-9 h-9 flex items-center justify-center rounded-lg text-sm bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer transition shrink-0">
           <span id="themeToggleIcon">☀️</span>
-          <span id="themeToggleLabel" class="hidden xl:inline">라이트</span>
         </button>
 
         <div class="h-9 inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-0.5 text-xs font-bold whitespace-nowrap" role="group" aria-label="표시 통화 전환">
@@ -821,14 +821,23 @@
       const iconEl = document.getElementById('themeToggleIcon');
       const labelEl = document.getElementById('themeToggleLabel');
 
+      const btnEl = document.getElementById('themeToggleBtn');
       if (theme === 'light') {
         htmlEl.classList.remove('dark');
-        iconEl.textContent = '🌙';
-        labelEl.textContent = '다크 모드';
+        if (iconEl) iconEl.textContent = '🌙';
+        if (labelEl) labelEl.textContent = '다크 모드';
+        if (btnEl) {
+          btnEl.title = '다크 모드로 전환';
+          btnEl.setAttribute('aria-label', '다크 모드로 전환');
+        }
       } else {
         htmlEl.classList.add('dark');
-        iconEl.textContent = '☀️';
-        labelEl.textContent = '라이트 모드';
+        if (iconEl) iconEl.textContent = '☀️';
+        if (labelEl) labelEl.textContent = '라이트 모드';
+        if (btnEl) {
+          btnEl.title = '라이트 모드로 전환';
+          btnEl.setAttribute('aria-label', '라이트 모드로 전환');
+        }
       }
       localStorage.setItem('co_studio_theme', theme);
       if (dashboardState) {
