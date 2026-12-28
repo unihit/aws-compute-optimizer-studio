@@ -463,8 +463,8 @@
           <label class="text-[11px] text-slate-500 dark:text-slate-400">페이지당 표시:</label>
           <select id="pageSizeSelect" onchange="onPageSizeChange(this.value)"
             class="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-800 dark:text-slate-200 cursor-pointer focus:outline-none">
-            <option value="5">5개씩</option>
-            <option value="10" selected>10개씩</option>
+            <option value="5" selected>5개씩</option>
+            <option value="10">10개씩</option>
             <option value="20">20개씩</option>
             <option value="50">50개씩</option>
             <option value="100">100개씩</option>
@@ -860,7 +860,7 @@
     let currentRawPayload = null;
     let isBackendAvailable = false;
     let currentPage = 1;
-    let pageSize = 10;
+    let pageSize = 5;
 
     function getKrwRate() {
       const val = parseFloat(document.getElementById('krwRateInput').value);

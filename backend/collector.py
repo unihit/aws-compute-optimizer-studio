@@ -658,13 +658,29 @@ def normalize_dataset(
             "performanceRisk": rec.get("currentPerformanceRisk", "VeryLow"),
             "platformDifferences": [],
             "utilizationSummary": f"Read {r_ops or 0} IOPS / Write {w_ops or 0} IOPS",
-            "projectedSummary": "현재 적정 볼륨 유지" if finding_ebs == "Optimized" else "gp3 전환 (무중단 ModifyVolume 가능)",
+            "projectedSummary": (
+                "현재 적정 볼륨 유지"
+                if finding_ebs == "Optimized"
+                else (
+                    "동일 타입 IOPS/Throughput 성능 조정 (무중단)"
+                    if cur_type == rec_type
+                    else "gp3 전환 (무중단 ModifyVolume 가능)"
+                )
+            ),
             "cpuMax": None,
             "memoryMax": None,
             "monthlySavingsUsd": round(monthly_sav, 2),
             "annualSavingsUsd": round(monthly_sav * 12, 2),
             "savingsPercentage": round(sav_pct, 1),
-            "actionGuidance": "✅ 현재 볼륨 스펙 적정 상태 유지" if finding_ebs == "Optimized" else f"AWS ModifyVolume API로 무중단 {cur_type} → {opt_cfg.get('volumeType', 'gp3')} 볼륨 전환",
+            "actionGuidance": (
+                "✅ 현재 볼륨 스펙 적정 상태 유지"
+                if finding_ebs == "Optimized"
+                else (
+                    f"AWS ModifyVolume API로 무중단 {cur_type} IOPS/Throughput 미세 조정 검토"
+                    if cur_type == rec_type
+                    else f"AWS ModifyVolume API로 무중단 {cur_type} → {rec_type} 볼륨 전환"
+                )
+            ),
             "tags": _format_tags(tags),
         })
 

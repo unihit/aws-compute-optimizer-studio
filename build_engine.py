@@ -56,9 +56,13 @@ body = r"""
 
   function extractTag(tags, key, fallback = '-') {
     if (!Array.isArray(tags)) return fallback;
+    const target = String(key || '').toLowerCase();
     for (const t of tags) {
-      if ((t.key === key || t.Key === key) && t.value !== undefined) return t.value || t.Value || fallback;
-      if ((t.Key === key || t.key === key) && t.Value !== undefined) return t.Value || fallback;
+      const k = String(t.key || t.Key || '').toLowerCase();
+      if (k === target) {
+        const v = t.value !== undefined ? t.value : t.Value;
+        return v || fallback;
+      }
     }
     return fallback;
   }
@@ -193,7 +197,7 @@ body = r"""
     return merged;
   }
 
-  function normalizeDataset(raw, allowEc2Graviton = true, excludeOptimized = false) {
+  function normalizeDataset(raw, allowEc2Graviton = false, excludeOptimized = false) {
     if (!raw) return window.STUDIO_DEMO_STATE;
 
     const meta = raw.metadata || {};
@@ -299,12 +303,27 @@ body = r"""
       const tags = rec.tags || [];
       const name = extractTag(tags, 'Name', resId);
       const cur = rec.currentConfiguration || {};
-      const curStr = `${cur.volumeType || 'gp2'} (${cur.volumeSize || 0}GB, ${cur.volumeBaselineIOPS || 0} IOPS)`;
+      const curType = cur.volumeType || 'gp2';
+      const curSize = Number(cur.volumeSize || 0);
+      const curIops = Number(cur.volumeBaselineIOPS || 0);
+      const curTp = Number(cur.volumeBaselineThroughput || 0);
+      const curStr = curTp > 0
+        ? `${curType} (${curSize}GB, ${curIops} IOPS, ${curTp} MB/s)`
+        : `${curType} (${curSize}GB, ${curIops} IOPS)`;
 
       const opts = rec.volumeRecommendationOptions || [];
       const best = opts[0] || {};
       const optCfg = best.configuration || {};
-      const recStr = optCfg.volumeType ? `${optCfg.volumeType} (${optCfg.volumeSize || 0}GB, ${optCfg.volumeBaselineIOPS || 0} IOPS)` : curStr;
+      const recType = optCfg.volumeType || '-';
+      const recSize = Number(optCfg.volumeSize || 0);
+      const recIops = Number(optCfg.volumeBaselineIOPS || 0);
+      const recTp = Number(optCfg.volumeBaselineThroughput || 0);
+      const recStr = optCfg.volumeType
+        ? (recTp > 0
+          ? `${recType} (${recSize}GB, ${recIops} IOPS, ${recTp} MB/s)`
+          : `${recType} (${recSize}GB, ${recIops} IOPS)`)
+        : curStr;
+      const sameType = (curType === recType);
 
       const savObj = best.savingsOpportunity || {};
       let monthlySav = parseFloat((savObj.estimatedMonthlySavings || {}).value || 0.0);
@@ -339,12 +358,12 @@ body = r"""
         migrationEffort: 'VeryLow', performanceRisk: rec.currentPerformanceRisk || 'VeryLow',
         platformDifferences: [],
         utilizationSummary: `Read ${rOps || 0} IOPS / Write ${wOps || 0} IOPS`,
-        projectedSummary: (findingEbs === 'Optimized') ? '현재 적정 볼륨 유지' : 'gp3 전환 (무중단 ModifyVolume 가능)',
+        projectedSummary: (findingEbs === 'Optimized') ? '현재 적정 볼륨 유지' : (sameType ? '동일 타입 IOPS/Throughput 성능 조정 (무중단)' : 'gp3 전환 (무중단 ModifyVolume 가능)'),
         cpuMax: null, memoryMax: null,
         monthlySavingsUsd: Math.round(monthlySav * 100) / 100,
         annualSavingsUsd: Math.round(monthlySav * 12 * 100) / 100,
         savingsPercentage: Math.round(savPct * 10) / 10,
-        actionGuidance: (findingEbs === 'Optimized') ? '✅ 현재 볼륨 스펙 적정 상태 유지' : `AWS ModifyVolume API로 무중단 ${cur.volumeType} → ${optCfg.volumeType || 'gp3'} 볼륨 전환`,
+        actionGuidance: (findingEbs === 'Optimized') ? '✅ 현재 볼륨 스펙 적정 상태 유지' : (sameType ? `AWS ModifyVolume API로 무중단 ${curType} IOPS/Throughput 미세 조정 검토` : `AWS ModifyVolume API로 무중단 ${curType} → ${recType} 볼륨 전환`),
         tags: formatTags(tags)
       });
     }
@@ -764,6 +783,7 @@ body = r"""
         annualSavingsUsd: Math.round(monthlySav * 12 * 100) / 100,
         savingsPercentage: Math.round(savPct * 10) / 10,
         actionGuidance: rec.actionGuidance || '수명주기 정책 설정 및 노후 백업 정리',
+        detailItems: Array.isArray(rec.detailItems) ? rec.detailItems : [],
         tags: {}
       });
     }
