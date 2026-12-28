@@ -29,7 +29,7 @@ from backend.report_generator import (
 app = FastAPI(
     title="AWS Compute Optimizer FinOps Studio",
     description="Browser-based AWS Resource Cost Optimization & Multi-Format Report Engine",
-    version="1.4.2",
+    version="1.4.3",
 )
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
