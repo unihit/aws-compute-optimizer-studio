@@ -40,7 +40,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="AWS Compute Optimizer FinOps Studio",
     description="Browser-based AWS Resource Cost Optimization & Multi-Format Report Engine",
-    version="1.4.4",
+    version="1.5.0",
     lifespan=lifespan,
 )
 
