@@ -1405,6 +1405,9 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
                     if is_ext_support
                     else f"EKS Kubernetes v{ver} 사용 중 — AWS 최신 표준 버전(v{latest_eks_str}) 대비 구버전 (조기 업데이트로 Extended Support 과금 예방 권고)"
                 )
+                eks_tags = cdesc.get("tags", {}) or {}
+                eks_env = next((v for k, v in eks_tags.items() if k.lower() == "environment" and v), "Production")
+                eks_owner = next((v for k, v in eks_tags.items() if k.lower() == "owner" and v), "Platform / DevOps")
                 ext_items.append({
                     "resourceArn": cdesc.get("arn", cname),
                     "resourceId": f"eks-cluster/{cname}",
@@ -1417,8 +1420,8 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
                     "statusDetail": detail_msg,
                     "monthlySurchargeUsd": surcharge_val,
                     "savingsPercentage": 83.3 if is_ext_support else 0.0,
-                    "environment": "Production",
-                    "owner": "Platform / DevOps",
+                    "environment": eks_env,
+                    "owner": eks_owner,
                     "actionGuidance": f"EKS 클러스터({cname})를 {rec_eks_label}으로 업데이트하여 Extended Support 추가 과금(월 $365) 제거 및 최신 보안 패치 유지",
                 })
     except Exception:
@@ -1481,10 +1484,14 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
                 vcpus = vcpu_map.get(size_part, 4) * (2 if multi_az else 1)
                 monthly_surcharge = round(vcpus * 0.10 * 730, 2)
                 rec_rds_ver = latest_major_target or aws_default_ver or "AWS 최신 표준 엔진 버전"
+                db_tags = db.get("TagList", []) or []
+                db_name = _extract_tag(db_tags, "Name", db_id)
+                db_env = _extract_tag(db_tags, "Environment", "Production")
+                db_owner = _extract_tag(db_tags, "Owner", "-")
                 ext_items.append({
                     "resourceArn": db.get("DBInstanceArn", db_id),
                     "resourceId": db_id,
-                    "resourceName": db_id,
+                    "resourceName": db_name,
                     "serviceType": "RDS",
                     "engineOrPlatform": f"{engine} ({cls}{', Multi-AZ' if multi_az else ''})",
                     "currentVersion": ver,
@@ -1493,8 +1500,8 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
                     "statusDetail": f"{engine} {ver} 구버전/Extended Support 과금 대상 (AWS 현재 기본 권장 버전: {aws_default_ver or rec_rds_ver}) — 약 {vcpus} vCPU × $0.10/vCPU-hr 추가 요금 위험",
                     "monthlySurchargeUsd": monthly_surcharge,
                     "savingsPercentage": 100.0,
-                    "environment": "Production",
-                    "owner": "-",
+                    "environment": db_env,
+                    "owner": db_owner,
                     "actionGuidance": f"Blue/Green 배포로 {db_id} 엔진을 최신 표준 버전({rec_rds_ver})으로 업그레이드하여 Extended Support 요금(월 ${monthly_surcharge:,.2f}) 제거",
                 })
     except Exception:
@@ -1543,18 +1550,28 @@ def _collect_extended_and_network_live(session: boto3.Session, region: str, acco
                 healthy_cnt += sum(1 for t in th if (t.get("TargetHealth") or {}).get("State") == "healthy")
             if len(tgs) == 0 or healthy_cnt == 0:
                 idle_alb += 1
+                alb_tags = []
+                try:
+                    t_desc = elbv2.describe_tags(ResourceArns=[lb_arn]).get("TagDescriptions", [])
+                    if t_desc:
+                        alb_tags = t_desc[0].get("Tags", []) or []
+                except Exception:
+                    pass
+                alb_disp_name = _extract_tag(alb_tags, "Name", lb_name)
+                alb_env = _extract_tag(alb_tags, "Environment", "-")
+                alb_owner = _extract_tag(alb_tags, "Owner", "-")
                 net_items.append({
                     "resourceId": lb_arn,
-                    "resourceName": lb_name,
+                    "resourceName": alb_disp_name,
                     "subType": "IdleALB",
                     "finding": "Idle",
                     "currentConfig": f"Application Load Balancer ({alb.get('Scheme', 'internet-facing')})",
                     "recommendedConfig": "유휴 ALB 삭제 또는 공유 ALB로 통합",
                     "utilizationDetail": f"리전 내 전체 ALB {total_alb}개 중 등록된 활성 타겟(Target) 0개 감지",
                     "monthlySavingsUsd": 22.40,
-                    "environment": "-",
-                    "owner": "-",
-                    "actionGuidance": f"타겟이 없는 유휴 ALB({lb_name}) 삭제 시 월 고정비($16.43+) 및 IPv4 비용 즉시 절감",
+                    "environment": alb_env,
+                    "owner": alb_owner,
+                    "actionGuidance": f"타겟이 없는 유휴 ALB({alb_disp_name}) 삭제 시 월 고정비($16.43+) 및 IPv4 비용 즉시 절감",
                 })
     except Exception:
         pass
@@ -2109,14 +2126,16 @@ try:
             unattached_eip += 1
             alloc = a.get("AllocationId", "eip")
             pip = a.get("PublicIp", "")
-            tlist = a.get("Tags", [])
-            name_t = next((t.get("Value") for t in tlist if t.get("Key") == "Name"), alloc)
+            tlist = a.get("Tags", []) or []
+            name_t = next((t.get("Value") for t in tlist if t.get("Key", "").lower() == "name" and t.get("Value")), alloc)
+            env_t = next((t.get("Value") for t in tlist if t.get("Key", "").lower() == "environment" and t.get("Value")), "-")
+            own_t = next((t.get("Value") for t in tlist if t.get("Key", "").lower() == "owner" and t.get("Value")), "-")
             net_items.append({{
                 "resourceId": f"{{alloc}} ({{pip}})", "resourceName": name_t, "subType": "UnusedEIP",
                 "finding": "Unattached", "currentConfig": f"Public IPv4 (미연결 EIP: {{pip}})",
                 "recommendedConfig": "EIP 릴리스 (ReleaseAddress)",
                 "utilizationDetail": f"연결된 인스턴스/ENI 없음 ({{rp['label']}} 단가 $0.005/hr × 730h = $3.65/월)",
-                "monthlySavingsUsd": 3.65, "environment": "-", "owner": "-"
+                "monthlySavingsUsd": 3.65, "environment": env_t, "owner": own_t
             }})
 except Exception:
     pass
@@ -2137,12 +2156,22 @@ try:
             healthy_cnt += sum(1 for t in th if (t.get("TargetHealth") or {{}}).get("State") == "healthy")
         if len(tgs) == 0 or healthy_cnt == 0:
             idle_alb += 1
+            alb_tags = []
+            try:
+                t_desc = elbv2.describe_tags(ResourceArns=[lbarn]).get("TagDescriptions", [])
+                if t_desc:
+                    alb_tags = t_desc[0].get("Tags", []) or []
+            except Exception:
+                pass
+            alb_name_t = next((t.get("Value") for t in alb_tags if t.get("Key", "").lower() == "name" and t.get("Value")), lbname)
+            alb_env_t = next((t.get("Value") for t in alb_tags if t.get("Key", "").lower() == "environment" and t.get("Value")), "-")
+            alb_own_t = next((t.get("Value") for t in alb_tags if t.get("Key", "").lower() == "owner" and t.get("Value")), "-")
             net_items.append({{
-                "resourceId": lbarn, "resourceName": lbname, "subType": "IdleALB",
+                "resourceId": lbarn, "resourceName": alb_name_t, "subType": "IdleALB",
                 "finding": "Idle", "currentConfig": "Application Load Balancer",
                 "recommendedConfig": "유휴 ALB 삭제 또는 단일 공유 ALB 통합",
                 "utilizationDetail": f"전체 ALB {{len(albs)}}개 중 활성 타겟 0개 ({{rp['label']}} 단가 ${{alb_mo_usd}}/월)",
-                "monthlySavingsUsd": alb_mo_usd, "environment": "-", "owner": "-"
+                "monthlySavingsUsd": alb_mo_usd, "environment": alb_env_t, "owner": alb_own_t
             }})
 except Exception:
     pass
@@ -2160,9 +2189,9 @@ try:
         nid = n.get("NatGatewayId", "")
         vpc_id = n.get("VpcId", "")
         ntags = n.get("Tags", []) or []
-        nat_name = next((t.get("Value") for t in ntags if t.get("Key") == "Name" and t.get("Value")), nid)
-        nat_env = next((t.get("Value") for t in ntags if t.get("Key") == "Environment" and t.get("Value")), "-")
-        nat_owner = next((t.get("Value") for t in ntags if t.get("Key") == "Owner" and t.get("Value")), "-")
+        nat_name = next((t.get("Value") for t in ntags if t.get("Key", "").lower() == "name" and t.get("Value")), nid)
+        nat_env = next((t.get("Value") for t in ntags if t.get("Key", "").lower() == "environment" and t.get("Value")), "-")
+        nat_owner = next((t.get("Value") for t in ntags if t.get("Key", "").lower() == "owner" and t.get("Value")), "-")
         nat_bytes_14d = -1.0
         try:
             m_resp = cw.get_metric_statistics(

@@ -73,68 +73,68 @@
   </div>
 
   <!-- Top Navigation Header -->
-  <header class="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-950/90 backdrop-blur px-6 py-3.5 transition-colors">
-    <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-4">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-emerald-500 flex items-center justify-center shadow-lg shadow-blue-600/20 font-extrabold text-lg text-white">
+  <header class="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur px-5 py-2.5 transition-colors">
+    <div class="max-w-[1600px] mx-auto flex items-center justify-between gap-3 flex-nowrap overflow-x-auto lg:overflow-visible">
+      <div class="flex items-center gap-2.5 min-w-0 shrink-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-emerald-500 flex items-center justify-center shadow-md shadow-blue-600/20 font-extrabold text-sm text-white shrink-0">
           CO
         </div>
-        <div>
-          <div class="flex items-center gap-2 flex-wrap">
-            <h1 class="text-lg font-bold tracking-tight text-slate-900 dark:text-white">AWS Compute Optimizer FinOps Studio</h1>
-            <span id="sourceBadge" class="px-2.5 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-              READY (진단 대기)
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-nowrap">
+            <h1 class="text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">AWS Compute Optimizer Studio</h1>
+            <span id="sourceBadge" class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
+              READY
             </span>
             <button id="quickRescanBtn" onclick="quickPodIdentityScan()"
               title="EKS Pod Identity(또는 기본 AWS IAM Role)로 실시간 재진단을 실행합니다"
-              class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-blue-500/15 hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-500/30 cursor-pointer transition">
-              🔄 실시간 재진단
+              class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-blue-500/15 hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-500/30 cursor-pointer transition whitespace-nowrap">
+              🔄 재진단
             </button>
           </div>
-          <p id="accountSubtext" class="text-xs text-slate-500 dark:text-slate-400">
-            Account: - | Region: ap-northeast-2 | Read-Only 안전 진단 모드
+          <p id="accountSubtext" class="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap truncate max-w-[600px]">
+            Account: - | Region: ap-northeast-2 | Read-Only 안전 진단
           </p>
         </div>
       </div>
 
-      <!-- Right Controls: Theme Toggle, Exchange Rate, Connection Modal, Report Buttons -->
-      <div class="flex flex-wrap items-center gap-2.5">
-        <!-- Light / Dark Mode Toggle Button -->
+      <!-- Right Controls: Balanced Single Row (All h-9) -->
+      <div class="flex items-center gap-2 flex-nowrap shrink-0">
         <button id="themeToggleBtn" onclick="toggleTheme()"
           title="라이트 모드 / 다크 모드 전환"
-          class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer transition">
+          class="h-9 flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 cursor-pointer transition whitespace-nowrap">
           <span id="themeToggleIcon">☀️</span>
-          <span id="themeToggleLabel">라이트 모드</span>
+          <span id="themeToggleLabel" class="hidden xl:inline">라이트</span>
         </button>
 
-        <div class="inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-0.5 text-xs font-bold" role="group" aria-label="표시 통화 전환">
-          <button id="curBtnUsd" type="button" onclick="setCurrency('USD')" class="px-2.5 py-1 rounded-md cursor-pointer transition bg-blue-600 text-white shadow-xs">$ USD</button>
-          <button id="curBtnKrw" type="button" onclick="setCurrency('KRW')" class="px-2.5 py-1 rounded-md cursor-pointer transition text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white">₩ KRW</button>
+        <div class="h-9 inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 p-0.5 text-xs font-bold whitespace-nowrap" role="group" aria-label="표시 통화 전환">
+          <button id="curBtnUsd" type="button" onclick="setCurrency('USD')" class="h-full px-2.5 rounded-md cursor-pointer transition bg-blue-600 text-white shadow-xs">$ USD</button>
+          <button id="curBtnKrw" type="button" onclick="setCurrency('KRW')" class="h-full px-2.5 rounded-md cursor-pointer transition text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white">₩ KRW</button>
         </div>
 
-        <div class="flex items-center gap-2 bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs">
-          <span class="text-slate-600 dark:text-slate-400 font-medium">환율:</span>
+        <div class="h-9 flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 text-xs whitespace-nowrap">
+          <span class="text-slate-600 dark:text-slate-400 font-medium">환율</span>
           <input id="krwRateInput" type="number" value="1384.5" step="0.5"
             onchange="onManualRateChange()"
             class="w-16 bg-transparent text-orange-600 dark:text-orange-400 font-extrabold focus:outline-none text-right" />
           <span class="text-slate-500">원</span>
           <span id="fxSourceBadge" title="AWS Invoicing API (ListInvoiceSummaries) 확정 청구서 환율"
             class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 whitespace-nowrap">
-            🧾 AWS 청구서 환율
+            🧾 기준환율
           </span>
         </div>
 
         <button onclick="openCloudShellModal()"
-          class="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm cursor-pointer transition">
-          <span>☁️ CloudShell (리전 자동감지) / 임시권한 점검</span>
+          title="AWS CloudShell 리전 자동감지 수집 또는 임시 권한 실시간 점검"
+          class="h-9 flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm cursor-pointer transition whitespace-nowrap">
+          <span>☁️ CloudShell 점검</span>
         </button>
 
-        <div class="h-5 w-[1px] bg-slate-300 dark:bg-slate-800 mx-1"></div>
+        <div class="h-5 w-[1px] bg-slate-300 dark:bg-slate-800"></div>
 
         <!-- Export Dropdown -->
         <details id="exportDropdown" class="relative">
-          <summary class="list-none [&::-webkit-details-marker]:hidden flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm cursor-pointer transition select-none">
-            <span>📥 리포트 내보내기</span>
+          <summary class="h-9 list-none [&::-webkit-details-marker]:hidden flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm cursor-pointer transition select-none whitespace-nowrap">
+            <span>📥 리포트</span>
             <span class="text-[10px]">▾</span>
           </summary>
           <div class="absolute right-0 mt-1.5 w-56 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-40">
@@ -876,7 +876,7 @@
       const badge = document.getElementById('fxSourceBadge');
       if (badge) {
         badge.title = currentFxSource;
-        badge.textContent = fx.billingPeriod ? `🧾 AWS 청구서 (${fx.billingPeriod})` : '🧾 AWS 청구서 기준환율';
+        badge.textContent = fx.billingPeriod ? `🧾 ${fx.billingPeriod}` : '🧾 기준환율';
         badge.className = 'px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 whitespace-nowrap';
       }
     }
@@ -885,7 +885,7 @@
       currentFxSource = '사용자 수동 지정 환율';
       const badge = document.getElementById('fxSourceBadge');
       if (badge) {
-        badge.textContent = '✏️ 수동 입력';
+        badge.textContent = '✏️ 수동';
         badge.title = currentFxSource;
         badge.className = 'px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 whitespace-nowrap';
       }
@@ -915,8 +915,8 @@
       const usdBtn = document.getElementById('curBtnUsd');
       const krwBtn = document.getElementById('curBtnKrw');
       if (!usdBtn || !krwBtn) return;
-      const activeCls = 'px-2.5 py-1 rounded-md cursor-pointer transition bg-blue-600 text-white shadow-xs';
-      const idleCls = 'px-2.5 py-1 rounded-md cursor-pointer transition text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white';
+      const activeCls = 'h-full px-2.5 rounded-md cursor-pointer transition bg-blue-600 text-white shadow-xs';
+      const idleCls = 'h-full px-2.5 rounded-md cursor-pointer transition text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white';
       usdBtn.className = displayCurrency === 'USD' ? activeCls : idleCls;
       krwBtn.className = displayCurrency === 'KRW' ? activeCls : idleCls;
     }
@@ -1808,7 +1808,7 @@
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = '🔄 실시간 재진단';
+          btn.textContent = '🔄 재진단';
         }
       }
     }
